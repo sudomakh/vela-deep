@@ -1,0 +1,268 @@
+// Vela Deep — the simulation. Everything that moves lives here and advances in
+// fixed steps; the renderer only reads. The ship drifts on its momentum: thrust
+// adds velocity, nothing takes it away but the brake, a planet's rim scoop or a
+// collision. Chart every body before the tank runs dry.
+
+import { ASTEROIDS, BODIES, FUEL, PODS, SCAN, SECTOR, SHIP, STARS } from './config.js';
+import { between, makeRandom, whole } from './random.js';
+
+export const EVENT_NONE = 0;
+export const EVENT_CHARTED = 1;
+export const EVENT_HIT = 2;
+export const EVENT_POD = 4;
+export const EVENT_SCOOP = 8;
+export const EVENT_OVER = 16;
+export const EVENT_WON = 32;
+
+const TAU = Math.PI * 2;
+
+function wrapAngle(a) {
+  while (a > Math.PI) a -= TAU;
+  while (a < -Math.PI) a += TAU;
+  return a;
+}
+
+export class World {
+  constructor(seed) {
+    this.rng = makeRandom(seed);
+    this.reset(seed);
+  }
+
+  reset(seed) {
+    const rng = makeRandom(seed);
+    this.rng = rng;
+    this.time = 0;
+    this.status = 'flying'; // 'flying' | 'won' | 'lost'
+    this.lostReason = '';
+    this.emptyFor = 0;
+    this.fuel = FUEL.max;
+    this.hull = SHIP.startHull;
+    this.data = 0;
+    this.chartedCount = 0;
+    this.invulnerable = 0;
+    this.scooping = false;
+    this.scanTarget = -1;
+    this.nav = null; // {x, y} the player marked with the mouse
+
+    this.ship = {
+      x: SECTOR.width * 0.45,
+      y: SECTOR.height * 0.38,
+      vx: 26,
+      vy: 10,
+      angle: -0.6,
+      thrusting: false,
+      boosting: false
+    };
+
+    this.bodies = BODIES.map((def) => ({
+      ...def,
+      x: def.fx * SECTOR.width,
+      y: def.fy * SECTOR.height,
+      charted: false,
+      scan: 0,
+      phase: rng() * TAU
+    }));
+
+    this.stars = [];
+    for (let i = 0; i < STARS; i += 1) {
+      this.stars.push({
+        x: rng() * SECTOR.width,
+        y: rng() * SECTOR.height,
+        r: between(rng, 0.6, 2.1),
+        tw: between(rng, 0.35, 1)
+      });
+    }
+
+    this.nebulae = [
+      { x: SECTOR.width * 0.24, y: SECTOR.height * 0.3, r: 620, tone: 0 },
+      { x: SECTOR.width * 0.72, y: SECTOR.height * 0.44, r: 760, tone: 1 },
+      { x: SECTOR.width * 0.5, y: SECTOR.height * 0.82, r: 540, tone: 2 }
+    ];
+
+    this.pods = [];
+    for (let i = 0; i < PODS; i += 1) {
+      this.pods.push({
+        x: between(rng, 200, SECTOR.width - 200),
+        y: between(rng, 200, SECTOR.height - 200),
+        taken: false,
+        phase: rng() * TAU
+      });
+    }
+
+    this.asteroids = [];
+    for (let i = 0; i < ASTEROIDS; i += 1) {
+      const speed = between(rng, 8, 30);
+      const dir = rng() * TAU;
+      this.asteroids.push({
+        x: rng() * SECTOR.width,
+        y: rng() * SECTOR.height,
+        vx: Math.cos(dir) * speed,
+        vy: Math.sin(dir) * speed,
+        r: between(rng, 9, 24),
+        spin: between(rng, -0.7, 0.7),
+        angle: rng() * TAU,
+        jag: Array.from({ length: 8 }, () => between(rng, 0.72, 1.18))
+      });
+    }
+
+    this.log = [
+      { t: 0, text: 'ISV Vela on station. Seven bodies on the chart, all of them blank.' },
+      { t: 0, text: 'Hold E inside a body\'s ring to scan it. Skim Ostro\'s rim to scoop fuel.' }
+    ];
+    this.lastCharted = null;
+  }
+
+  addLog(text) {
+    this.log.push({ t: this.time, text });
+    if (this.log.length > 40) this.log.shift();
+  }
+
+  /** The uncharted body nearest a point, or null when the chart is complete. */
+  nearestUncharted(x, y) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const body of this.bodies) {
+      if (body.charted) continue;
+      const d = Math.hypot(body.x - x, body.y - y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = body;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Advance one fixed step. `input` is {turn, thrust, boost, brake, scan}.
+   * Returns a bitmask of EVENT_* for the renderer and the sound of the moment.
+   */
+  step(dt, input) {
+    if (this.status !== 'flying') return EVENT_NONE;
+    let events = EVENT_NONE;
+    const ship = this.ship;
+    this.time += dt;
+    if (this.invulnerable > 0) this.invulnerable -= dt;
+
+    // Steering and drive. Drift is the point: velocity stays until spent.
+    ship.angle = wrapAngle(ship.angle + input.turn * SHIP.turnRate * dt);
+    ship.thrusting = false;
+    ship.boosting = false;
+    if (input.thrust && this.fuel > 0) {
+      const boosting = input.boost && this.fuel > 1;
+      const power = boosting ? SHIP.boostThrust : SHIP.thrust;
+      ship.vx += Math.cos(ship.angle) * power * dt;
+      ship.vy += Math.sin(ship.angle) * power * dt;
+      this.fuel = Math.max(0, this.fuel - (boosting ? FUEL.boostBurn : FUEL.thrustBurn) * dt);
+      ship.thrusting = true;
+      ship.boosting = boosting;
+    }
+    if (input.brake) {
+      const damp = Math.max(0, 1 - SHIP.brakeRate * dt);
+      ship.vx *= damp;
+      ship.vy *= damp;
+    }
+    ship.x += ship.vx * dt;
+    ship.y += ship.vy * dt;
+
+    // The sector edge turns the ship around softly instead of ending the run.
+    if (ship.x < SHIP.radius) { ship.x = SHIP.radius; ship.vx = Math.abs(ship.vx) * 0.6; }
+    if (ship.y < SHIP.radius) { ship.y = SHIP.radius; ship.vy = Math.abs(ship.vy) * 0.6; }
+    if (ship.x > SECTOR.width - SHIP.radius) { ship.x = SECTOR.width - SHIP.radius; ship.vx = -Math.abs(ship.vx) * 0.6; }
+    if (ship.y > SECTOR.height - SHIP.radius) { ship.y = SECTOR.height - SHIP.radius; ship.vy = -Math.abs(ship.vy) * 0.6; }
+
+    for (const rock of this.asteroids) {
+      rock.x += rock.vx * dt;
+      rock.y += rock.vy * dt;
+      rock.angle += rock.spin * dt;
+      if (rock.x < -30) rock.x = SECTOR.width + 30;
+      if (rock.x > SECTOR.width + 30) rock.x = -30;
+      if (rock.y < -30) rock.y = SECTOR.height + 30;
+      if (rock.y > SECTOR.height + 30) rock.y = -30;
+      const d = Math.hypot(rock.x - ship.x, rock.y - ship.y);
+      if (d < rock.r + SHIP.radius && this.invulnerable <= 0) {
+        this.hull -= SHIP.hitDamage;
+        this.invulnerable = SHIP.invulnerableFor;
+        const push = Math.atan2(ship.y - rock.y, ship.x - rock.x);
+        ship.vx = Math.cos(push) * 130;
+        ship.vy = Math.sin(push) * 130;
+        events |= EVENT_HIT;
+        this.addLog(`Asteroid strike — hull at ${Math.max(0, Math.round(this.hull))}%. The Vela rings like a bell.`);
+        if (this.hull <= 0) {
+          this.status = 'lost';
+          this.lostReason = 'Hull breached by asteroid strikes. The Vela\'s chart dies with her.';
+          events |= EVENT_OVER;
+        }
+      }
+    }
+
+    // Fuel pods drift where the last survey dropped them.
+    for (const pod of this.pods) {
+      if (pod.taken) continue;
+      if (Math.hypot(pod.x - ship.x, pod.y - ship.y) < 30) {
+        pod.taken = true;
+        this.fuel = Math.min(FUEL.max, this.fuel + FUEL.podAmount);
+        events |= EVENT_POD;
+        this.addLog(`Fuel pod recovered: +${FUEL.podAmount} in the tank.`);
+      }
+    }
+
+    // Scooping: ride the gas giant's rim band and the tank fills.
+    this.scooping = false;
+    const giant = this.bodies.find((b) => b.kind === 'giant');
+    if (giant) {
+      const d = Math.hypot(giant.x - ship.x, giant.y - ship.y);
+      if (d > giant.radius - 6 && d < giant.radius + 74 && this.fuel < FUEL.max) {
+        this.fuel = Math.min(FUEL.max, this.fuel + FUEL.scoopRate * dt);
+        this.scooping = true;
+        events |= EVENT_SCOOP;
+      }
+    }
+
+    // Scanning: hold inside one body's ring until the chart entry is written.
+    this.scanTarget = -1;
+    if (input.scan) {
+      for (let i = 0; i < this.bodies.length; i += 1) {
+        const body = this.bodies[i];
+        if (body.charted) continue;
+        const d = Math.hypot(body.x - ship.x, body.y - ship.y);
+        if (d < body.radius + SCAN.range) {
+          this.scanTarget = i;
+          body.scan += dt / SCAN.seconds;
+          if (body.scan >= 1) {
+            body.charted = true;
+            body.scan = 1;
+            this.chartedCount += 1;
+            this.data += body.data;
+            this.lastCharted = body;
+            events |= EVENT_CHARTED;
+            this.addLog(body.log);
+            if (this.chartedCount === this.bodies.length) {
+              this.status = 'won';
+              events |= EVENT_WON;
+            }
+          }
+          break;
+        }
+      }
+    }
+    for (const body of this.bodies) {
+      if (!body.charted && this.bodies.indexOf(body) !== this.scanTarget) {
+        body.scan = Math.max(0, body.scan - dt / (SCAN.seconds * 2));
+      }
+    }
+
+    // Adrift on an empty tank: the mission ends when the grace runs out.
+    if (this.fuel <= 0 && !this.scooping) {
+      this.emptyFor += dt;
+      if (this.emptyFor > FUEL.strandedGrace && this.status === 'flying') {
+        this.status = 'lost';
+        this.lostReason = 'Out of fuel and adrift. The Vela sails on, silent, with her chart unfinished.';
+        events |= EVENT_OVER;
+      }
+    } else {
+      this.emptyFor = 0;
+    }
+
+    return events;
+  }
+}
