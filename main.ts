@@ -50,7 +50,7 @@ const shotsDir = join(repoRoot, 'screenshots');
 let shotCount = 0;
 if (existsSync(shotsDir)) {
   cpSync(shotsDir, join(outputDir, 'screenshots'), { recursive: true });
-  shotCount = readdirSync(shotsDir).filter((name) => name.endsWith('.png')).length;
+  shotCount = readdirSync(shotsDir).filter((name) => /\.(png|jpe?g)$/i.test(name)).length;
 }
 console.log(
   'vela-deep: copied ' + countFiles(gameDir) + ' game file(s) and ' + shotCount + ' screenshot(s)'
