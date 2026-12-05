@@ -24,19 +24,28 @@ function fract(n) {
 }
 
 export function cameraFor(world) {
-  const x = Math.min(Math.max(world.ship.x - VIEW.width / 2, 0), SECTOR.width - VIEW.width);
-  const y = Math.min(Math.max(world.ship.y - VIEW.height / 2, 0), SECTOR.height - VIEW.height);
-  return { x, y };
+  const x = Math.min(Math.max(world.ship.x - VIS_W / 2, 0), SECTOR.width - VIS_W);
+  const y = Math.min(Math.max(world.ship.y - VIS_H / 2, 0), SECTOR.height - VIS_H);
+  return { x, y, w: VIS_W, h: VIS_H, zoom: ZOOM };
 }
+
+/**
+ * The camera's zoom: the world is painted ZOOM times larger than the logical
+ * canvas, so the ship and the body it is visiting fill the frame instead of
+ * floating small in a wide empty sector. The visible window is VIEW / ZOOM.
+ */
+export const ZOOM = 1.7;
+const VIS_W = VIEW.width / ZOOM;
+const VIS_H = VIEW.height / ZOOM;
 
 /* ------------------------------------------------------------------ */
 /* Background: deep-space gradient, layered nebulae, a 3-class starfield */
 /* ------------------------------------------------------------------ */
 
 const NEBULA_TONES = [
-  { core: 'rgba(110, 66, 210, 0.52)', mid: 'rgba(66, 40, 140, 0.26)' },
-  { core: 'rgba(30, 128, 180, 0.46)', mid: 'rgba(16, 76, 122, 0.24)' },
-  { core: 'rgba(180, 62, 98, 0.40)', mid: 'rgba(110, 36, 68, 0.20)' }
+  { core: 'rgba(124, 74, 226, 0.66)', mid: 'rgba(74, 44, 156, 0.34)' },
+  { core: 'rgba(34, 142, 198, 0.60)', mid: 'rgba(18, 84, 134, 0.32)' },
+  { core: 'rgba(198, 68, 106, 0.54)', mid: 'rgba(122, 40, 76, 0.28)' }
 ];
 const STAR_TINTS = ['#ffffff', '#d7e6ff', '#ffe9c4', '#ffc9c9', '#c9f2ff'];
 
@@ -127,6 +136,147 @@ function drawVignette(ctx) {
   g.addColorStop(1, 'rgba(2, 3, 9, 0.40)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+}
+
+/* ------------------------------------------------------------------ */
+/* Far sky (screen space): a parallax star dusting and the parent sun  */
+/* ------------------------------------------------------------------ */
+
+function wrapPos(v, m) {
+  return ((v % m) + m) % m;
+}
+
+/**
+ * A sparse layer of far stars sliding on a slight parallax against the
+ * camera, plus the sector's parent star — a bright sun with a flare in the
+ * upper sky. Painted in screen space over the world, under the HUD, so no
+ * frame of open space is ever bare black.
+ */
+function drawFarSky(ctx, cam, time) {
+  for (let i = 0; i < 170; i += 1) {
+    const depth = 0.3 + hash(i * 1.71) * 0.7;
+    const sx = wrapPos(hash(i * 12.9) * VIEW.width - cam.x * 0.03 * depth, VIEW.width);
+    const sy = wrapPos(hash(i * 78.2) * VIEW.height - cam.y * 0.03 * depth, VIEW.height);
+    const tw = 0.55 + 0.45 * Math.sin(time * (0.7 + depth) + i * 1.31);
+    ctx.globalAlpha = (0.22 + 0.5 * depth) * tw;
+    ctx.fillStyle = STAR_TINTS[i % STAR_TINTS.length];
+    ctx.beginPath();
+    ctx.arc(sx, sy, 0.7 + depth * 0.95, 0, TAU);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // The parent sun: halo, core and flare spikes, drifting a breath slower
+  // than the world so it reads as very far away.
+  const sunX = 470 - cam.x * 0.012;
+  const sunY = 26 - cam.y * 0.012;
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  const halo = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, 215);
+  halo.addColorStop(0, 'rgba(255, 226, 168, 0.34)');
+  halo.addColorStop(0.35, 'rgba(255, 196, 110, 0.13)');
+  halo.addColorStop(1, 'rgba(255, 180, 90, 0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(sunX - 215, sunY - 215, 430, 430);
+  // An anamorphic streak through the core.
+  const streak = ctx.createLinearGradient(sunX - 190, 0, sunX + 190, 0);
+  streak.addColorStop(0, 'rgba(160, 210, 255, 0)');
+  streak.addColorStop(0.5, 'rgba(190, 225, 255, 0.20)');
+  streak.addColorStop(1, 'rgba(160, 210, 255, 0)');
+  ctx.fillStyle = streak;
+  ctx.fillRect(sunX - 190, sunY - 2.5, 380, 5);
+  ctx.restore();
+  // Flare spikes and the hot core.
+  ctx.strokeStyle = 'rgba(255, 240, 205, 0.5)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(sunX - 44, sunY);
+  ctx.lineTo(sunX + 44, sunY);
+  ctx.moveTo(sunX, sunY - 44);
+  ctx.lineTo(sunX, sunY + 44);
+  ctx.stroke();
+  const core = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, 17);
+  core.addColorStop(0, 'rgba(255, 255, 248, 0.98)');
+  core.addColorStop(0.55, 'rgba(255, 232, 175, 0.85)');
+  core.addColorStop(1, 'rgba(255, 200, 110, 0)');
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(sunX, sunY, 17, 0, TAU);
+  ctx.fill();
+}
+
+/* ------------------------------------------------------------------ */
+/* The survey-route debris belt: decoration only, never simulated     */
+/* ------------------------------------------------------------------ */
+
+// Legs of the classic survey routes (sector fractions): out to the ringed
+// giant, on to the forge world and the ice moon, back to the derelict and
+// the comet, or up to the ocean world. Belt rocks are strewn along every
+// leg, so the frames a survey actually flies are never empty of stone.
+const BELT_LEGS = [
+  [[0.45, 0.38], [0.55, 0.52]], // start -> Ostro, the giant
+  [[0.55, 0.52], [0.68, 0.86]], // Ostro -> Anvil Prime
+  [[0.68, 0.86], [0.86, 0.62]], // Anvil Prime -> Mirra
+  [[0.55, 0.52], [0.30, 0.72]], // Ostro -> Kestrel Hulk
+  [[0.30, 0.72], [0.10, 0.55]], // Kestrel Hulk -> the Pale Comet
+  [[0.55, 0.52], [0.78, 0.16]]  // Ostro -> Thaleia
+];
+
+function drawBelt(ctx) {
+  let placed = 0;
+  for (const [[afx, afy], [bfx, bfy]] of BELT_LEGS) {
+    const ax = afx * SECTOR.width;
+    const ay = afy * SECTOR.height;
+    const dx = (bfx - afx) * SECTOR.width;
+    const dy = (bfy - afy) * SECTOR.height;
+    const len = Math.hypot(dx, dy);
+    const nx = -dy / len;
+    const ny = dx / len;
+    for (let i = 0; i < 52; i += 1) {
+      placed += 1;
+      const t = hash(placed * 3.17);
+      const off = (hash(placed * 7.71) - 0.5) * 300;
+      const x = ax + dx * t + nx * off;
+      const y = ay + dy * t + ny * off;
+      const r = 2.5 + hash(placed * 5.33) * 7.5;
+      const rot = hash(placed * 9.13) * TAU;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      const g = ctx.createRadialGradient(-r * 0.4, -r * 0.4, r * 0.2, 0, 0, r * 1.3);
+      g.addColorStop(0, 'rgba(168, 152, 128, 0.95)');
+      g.addColorStop(0.6, 'rgba(110, 98, 84, 0.9)');
+      g.addColorStop(1, 'rgba(56, 48, 40, 0.85)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      for (let k = 0; k < 7; k += 1) {
+        const a = (k / 7) * TAU;
+        const rr = r * (0.72 + hash(placed * 13.7 + k * 3.1) * 0.46);
+        if (k === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+        else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+  // Fine dust motes along the same legs, for depth.
+  ctx.fillStyle = 'rgba(200, 185, 160, 0.5)';
+  for (let i = 0; i < 300; i += 1) {
+    const [[afx, afy], [bfx, bfy]] = BELT_LEGS[Math.floor(hash(i * 1.93) * BELT_LEGS.length)];
+    const t = hash(i * 4.37);
+    const ax = afx * SECTOR.width;
+    const ay = afy * SECTOR.height;
+    const dx = (bfx - afx) * SECTOR.width;
+    const dy = (bfy - afy) * SECTOR.height;
+    const len = Math.hypot(dx, dy);
+    const off = (hash(i * 8.51) - 0.5) * 380;
+    const x = ax + dx * t + (-dy / len) * off;
+    const y = ay + dy * t + (dx / len) * off;
+    ctx.beginPath();
+    ctx.arc(x, y, 0.8 + hash(i * 6.19) * 1.1, 0, TAU);
+    ctx.fill();
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -744,6 +894,9 @@ function drawShip(ctx, world) {
   ctx.save();
   ctx.translate(ship.x, ship.y);
   ctx.rotate(ship.angle);
+  // Painted larger than its collision radius: the Vela is the hero of every
+  // frame and should read at a glance, flame and all.
+  ctx.scale(1.3, 1.3);
 
   if (ship.thrusting) {
     const flame = ship.boosting ? 34 : 22;
@@ -1023,7 +1176,7 @@ function drawHud(ctx, world) {
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
   ctx.strokeRect(
     ix + (cam.x / SECTOR.width) * iw, iy + (cam.y / SECTOR.height) * ih,
-    (VIEW.width / SECTOR.width) * iw, (VIEW.height / SECTOR.height) * ih
+    (cam.w / SECTOR.width) * iw, (cam.h / SECTOR.height) * ih
   );
   for (const body of world.bodies) {
     const bx = ix + (body.x / SECTOR.width) * iw;
@@ -1117,9 +1270,9 @@ function veil(ctx, world, kind, title, lines, accent, prompt) {
   shade.addColorStop(1, 'rgba(2, 3, 9, 0.82)');
   ctx.fillStyle = shade;
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-  if (kind === 'giant') backdropPlanet(ctx, 'giant', VIEW.width * 0.86, VIEW.height * 1.04, 215);
-  else if (kind === 'ocean') backdropPlanet(ctx, 'ocean', VIEW.width * 0.87, VIEW.height * 1.05, 205);
-  else if (kind === 'ember') backdropPlanet(ctx, 'ember', VIEW.width * 0.1, VIEW.height * 1.08, 185);
+  if (kind === 'giant') backdropPlanet(ctx, 'giant', VIEW.width * 0.90, VIEW.height * 1.07, 305);
+  else if (kind === 'ocean') backdropPlanet(ctx, 'ocean', VIEW.width * 0.90, VIEW.height * 1.08, 288);
+  else if (kind === 'ember') backdropPlanet(ctx, 'ember', VIEW.width * 0.05, VIEW.height * 1.12, 268);
 
   ctx.textAlign = 'center';
   // Eyebrow line above the title.
@@ -1181,9 +1334,11 @@ export function draw(ctx, world, screen) {
   const cam = cameraFor(world);
 
   ctx.save();
+  ctx.scale(cam.zoom, cam.zoom);
   ctx.translate(-cam.x, -cam.y);
   drawNebulae(ctx, world);
   drawStars(ctx, world);
+  drawBelt(ctx);
   drawTrail(ctx);
 
   for (const pod of world.pods) {
@@ -1222,6 +1377,7 @@ export function draw(ctx, world, screen) {
   drawShip(ctx, world);
   ctx.restore();
 
+  drawFarSky(ctx, cam, world.time);
   drawVignette(ctx);
 
   if (screen !== SCREEN_TITLE) drawHud(ctx, world);

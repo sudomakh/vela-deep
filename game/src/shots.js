@@ -48,8 +48,11 @@ function surveyInput(world) {
 
 /**
  * Stage the named scene on `world` and return the screen to draw over it.
- * Scenes: start (title over a drifting ship), play (one body charted, a second
- * under scan), play2 (a longer survey, deeper into the chart), end (adrift).
+ * Scenes: start (title over a drifting ship), play (the ringed giant just
+ * charted, the ship thrusting away toward the next body — a full, lit frame),
+ * play2 (two bodies charted, a third under active scan, the log filling),
+ * end (adrift). Staging stops on the state that photographs best, not on a
+ * clock, so no scene can land in the empty transit between bodies.
  */
 export function stageShot(name, world) {
   world.reset(world.seedValue);
@@ -63,12 +66,43 @@ export function stageShot(name, world) {
     return SCREEN_OVER;
   }
 
-  if (name === 'play' || name === 'play2') {
-    const seconds = name === 'play' ? 75 : 170;
-    const limit = Math.round(seconds / STEP);
+  if (name === 'play') {
+    // Fly the survey until the first body is charted, then catch the ship
+    // under thrust on its way to the second, the giant still filling the
+    // frame behind it, its chart ring freshly green.
+    const limit = Math.round(240 / STEP);
+    let sinceChart = -1;
     for (let i = 0; i < limit; i += 1) {
       world.step(STEP, surveyInput(world));
       if (world.status !== 'flying') break;
+      if (sinceChart < 0 && world.chartedCount >= 1) sinceChart = 0;
+      if (sinceChart >= 0) {
+        sinceChart += 1;
+        if (sinceChart > 27 && world.ship.thrusting) {
+          for (let j = 0; j < 5; j += 1) world.step(STEP, surveyInput(world));
+          break;
+        }
+      }
+    }
+    return SCREEN_PLAY;
+  }
+
+  if (name === 'play2') {
+    // Fly on until two bodies are charted and a third is mid-scan with the
+    // ship held close against it: progress arc lit, sparks converging, log
+    // entries stacked — the survey in the act of discovering, framed tight.
+    const limit = Math.round(420 / STEP);
+    for (let i = 0; i < limit; i += 1) {
+      world.step(STEP, surveyInput(world));
+      if (world.status !== 'flying') break;
+      if (world.chartedCount >= 2 && world.scanTarget >= 0) {
+        const body = world.bodies[world.scanTarget];
+        if (!body.charted) {
+          const dist = Math.hypot(body.x - world.ship.x, body.y - world.ship.y);
+          if (body.scan >= 0.3 && dist <= body.radius + 125) break;
+          if (body.scan >= 0.92) break; // held far out: take the frame anyway
+        }
+      }
     }
     return SCREEN_PLAY;
   }

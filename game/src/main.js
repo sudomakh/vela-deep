@@ -34,7 +34,7 @@ const input = new Input(canvas, null);
 function handleClick() {
   if (!input.click) return;
   const cam = cameraFor(world);
-  world.nav = { x: input.click.x + cam.x, y: input.click.y + cam.y };
+  world.nav = { x: input.click.x / cam.zoom + cam.x, y: input.click.y / cam.zoom + cam.y };
   input.click = null;
 }
 
