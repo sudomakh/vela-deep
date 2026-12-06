@@ -4,12 +4,16 @@
 export class Input {
   constructor(canvas, toWorld) {
     this.keys = new Set();
+    this.buyQueue = []; // 'engine' | 'plating' | 'scanner', from the 1/2/3 keys
     this.click = null; // {x, y} in view units, consumed by main
     this.toWorld = toWorld;
 
     window.addEventListener('keydown', (event) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
         event.preventDefault();
+      }
+      if (!event.repeat && (event.code === 'Digit1' || event.code === 'Digit2' || event.code === 'Digit3')) {
+        this.buyQueue.push(event.code.slice(-1));
       }
       this.keys.add(event.code);
     });
@@ -32,6 +36,13 @@ export class Input {
 
   get restartPressed() {
     return this.keys.has('KeyR');
+  }
+
+  /** Queued upgrade purchases ('1' | '2' | '3'), drained by the caller. */
+  takeBuys() {
+    const buys = this.buyQueue;
+    this.buyQueue = [];
+    return buys;
   }
 
   /** The held controls as the world's step wants them. */

@@ -3,7 +3,7 @@
 // page stages that one scene deterministically and holds it, which is how the
 // maker's screenshots are taken; without it, the game plays.
 
-import { STEP, VIEW } from './config.js';
+import { STEP, UPGRADES, VIEW } from './config.js';
 import { Input } from './input.js';
 import { draw, cameraFor, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 import { stageShot } from './shots.js';
@@ -43,10 +43,14 @@ function frame() {
     world.step(STEP, { turn: 0, thrust: false, boost: false, brake: false, scan: false });
     if (input.startPressed) {
       screen = SCREEN_PLAY;
-      announce('Launched. Chart all seven bodies.');
+      announce('Launched. Chart all ten bodies.');
     }
   } else if (screen === SCREEN_PLAY) {
     handleClick();
+    for (const key of input.takeBuys()) {
+      const def = UPGRADES.find((u) => u.key === key);
+      if (def && world.buyUpgrade(def.id)) announce(`${def.name} fitted.`);
+    }
     const events = world.step(STEP, input.read());
     if (world.lastCharted && world.lastCharted.name !== lastChartedName) {
       lastChartedName = world.lastCharted.name;

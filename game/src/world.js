@@ -3,7 +3,7 @@
 // adds velocity, nothing takes it away but the brake, a planet's rim scoop or a
 // collision. Chart every body before the tank runs dry.
 
-import { ASTEROIDS, BODIES, FUEL, PODS, SCAN, SECTOR, SHIP, STARS } from './config.js';
+import { ASTEROIDS, BODIES, FUEL, PODS, SCAN, SECTOR, SHIP, STARS, UPGRADES } from './config.js';
 import { between, makeRandom, whole } from './random.js';
 
 export const EVENT_NONE = 0;
@@ -13,6 +13,8 @@ export const EVENT_POD = 4;
 export const EVENT_SCOOP = 8;
 export const EVENT_OVER = 16;
 export const EVENT_WON = 32;
+export const EVENT_BEACON = 64;
+export const EVENT_STORM = 128;
 
 const TAU = Math.PI * 2;
 
@@ -37,12 +39,23 @@ export class World {
     this.emptyFor = 0;
     this.fuel = FUEL.max;
     this.hull = SHIP.startHull;
+    this.hullMax = SHIP.startHull;
     this.data = 0;
     this.chartedCount = 0;
     this.invulnerable = 0;
     this.scooping = false;
     this.scanTarget = -1;
     this.nav = null; // {x, y} the player marked with the mouse
+
+    // Upgrades bought with banked Data, and the sector's weather: a light
+    // event system — solar storms that chew the hull, distress beacons that
+    // pay whoever bothers to answer them. PIP narrates both, because PIP
+    // narrates everything.
+    this.upgrades = { engine: false, plating: false, scanner: false };
+    this.event = null; // {type: 'storm'|'beacon', t} while one is live
+    this.eventIn = between(rng, 40, 65); // seconds until the first one
+    this.beacon = null; // {x, y, phase, reward: 'data'|'fuel'}
+    this.stormTick = 0;
 
     this.ship = {
       x: SECTOR.width * 0.45,
@@ -106,10 +119,30 @@ export class World {
     }
 
     this.log = [
-      { t: 0, text: 'ISV Vela on station. Seven bodies on the chart, all of them blank.' },
-      { t: 0, text: 'Hold E inside a body\'s ring to scan it. Skim Ostro\'s rim to scoop fuel.' }
+      { t: 0, text: 'ISV Vela on station. Ten bodies on the chart, all of them blank.' },
+      { t: 0, text: 'Hold E inside a body\'s ring to scan it. Skim Ostro\'s rim to scoop fuel.' },
+      { t: 0, text: 'PIP, the survey drone, takes station off the port wing. PIP has opinions about everything.' }
     ];
     this.lastCharted = null;
+  }
+
+  /** The scan ring's reach, widened once the deep scanner is fitted. */
+  get scanRange() {
+    return SCAN.range + (this.upgrades.scanner ? 70 : 0);
+  }
+
+  /** Spend banked Data on an upgrade. Returns true when the sale went through. */
+  buyUpgrade(id) {
+    const def = UPGRADES.find((u) => u.id === id);
+    if (!def || this.upgrades[id] || this.data < def.cost || this.status !== 'flying') return false;
+    this.data -= def.cost;
+    this.upgrades[id] = true;
+    if (id === 'plating') {
+      this.hullMax = 140;
+      this.hull = Math.min(this.hullMax, this.hull + 40);
+    }
+    this.addLog(`Upgrade fitted: ${def.name} — ${def.blurb}. The Vela feels less like a rental already.`);
+    return true;
   }
 
   addLog(text) {
@@ -133,6 +166,81 @@ export class World {
   }
 
   /**
+   * The sector's weather and its strays. Storms chew the hull a point at a
+   * time; a distress beacon pays Data or fuel to whoever answers it before
+   * it fades. PIP narrates both.
+   */
+  tickEvents(dt) {
+    let events = EVENT_NONE;
+    const ship = this.ship;
+
+    if (this.beacon) {
+      const d = Math.hypot(this.beacon.x - ship.x, this.beacon.y - ship.y);
+      if (d < 55) {
+        if (this.beacon.reward === 'data') {
+          this.data += 30;
+          this.addLog('Beacon answered: a survey cache, still warm. +30 Data, and a thank-you in old code.');
+        } else {
+          this.fuel = Math.min(FUEL.max, this.fuel + 22);
+          this.addLog('Beacon answered: a fuel tender\'s last gift. +22 in the tank.');
+        }
+        events |= EVENT_BEACON;
+        this.beacon = null;
+        this.event = null;
+        this.eventIn = between(this.rng, 45, 80);
+        return events;
+      }
+    }
+
+    if (this.event) {
+      this.event.t -= dt;
+      if (this.event.type === 'storm') {
+        this.stormTick += dt;
+        if (this.stormTick >= 1) {
+          this.stormTick -= 1;
+          this.hull -= 1.1;
+          if (this.hull <= 0 && this.status === 'flying') {
+            this.status = 'lost';
+            this.lostReason = 'A solar storm worried the Vela\'s hull until it opened. The chart goes dark mid-sentence.';
+            events |= EVENT_OVER;
+          }
+        }
+      }
+      if (this.event.t <= 0) {
+        if (this.event.type === 'storm') this.addLog('The storm front passes. The hull stops singing.');
+        else this.addLog('The distress beacon fades unanswered. PIP pretends not to sulk.');
+        this.event = null;
+        this.beacon = null;
+        this.eventIn = between(this.rng, 45, 80);
+      }
+      return events;
+    }
+
+    this.eventIn -= dt;
+    if (this.eventIn <= 0) {
+      if (this.rng() < 0.5) {
+        this.event = { type: 'storm', t: 12 };
+        this.stormTick = 0;
+        this.addLog('PIP spotted a solar storm front crossing the sector — charged grit, hull risk. Riding it out.');
+        events |= EVENT_STORM;
+      } else {
+        let bx = 0;
+        let by = 0;
+        for (let tries = 0; tries < 12; tries += 1) {
+          bx = between(this.rng, 260, SECTOR.width - 260);
+          by = between(this.rng, 260, SECTOR.height - 260);
+          if (Math.hypot(bx - ship.x, by - ship.y) > 420) break;
+        }
+        this.beacon = { x: bx, y: by, phase: this.rng() * Math.PI * 2, reward: this.rng() < 0.5 ? 'data' : 'fuel' };
+        this.event = { type: 'beacon', t: 50 };
+        this.addLog('PIP spotted a distress beacon blinking off the bow. Answer it before it fades.');
+        events |= EVENT_BEACON;
+      }
+    }
+    return events;
+  }
+
+  /**
    * Advance one fixed step. `input` is {turn, thrust, boost, brake, scan}.
    * Returns a bitmask of EVENT_* for the renderer and the sound of the moment.
    */
@@ -142,6 +250,8 @@ export class World {
     const ship = this.ship;
     this.time += dt;
     if (this.invulnerable > 0) this.invulnerable -= dt;
+    events |= this.tickEvents(dt);
+    if (this.status !== 'flying') return events;
 
     // Steering and drive. Drift is the point: velocity stays until spent.
     ship.angle = wrapAngle(ship.angle + input.turn * SHIP.turnRate * dt);
@@ -149,7 +259,8 @@ export class World {
     ship.boosting = false;
     if (input.thrust && this.fuel > 0) {
       const boosting = input.boost && this.fuel > 1;
-      const power = boosting ? SHIP.boostThrust : SHIP.thrust;
+      const drive = this.upgrades.engine ? 1.35 : 1;
+      const power = (boosting ? SHIP.boostThrust : SHIP.thrust) * drive;
       ship.vx += Math.cos(ship.angle) * power * dt;
       ship.vy += Math.sin(ship.angle) * power * dt;
       this.fuel = Math.max(0, this.fuel - (boosting ? FUEL.boostBurn : FUEL.thrustBurn) * dt);
@@ -225,7 +336,7 @@ export class World {
         const body = this.bodies[i];
         if (body.charted) continue;
         const d = Math.hypot(body.x - ship.x, body.y - ship.y);
-        if (d < body.radius + SCAN.range) {
+        if (d < body.radius + this.scanRange) {
           this.scanTarget = i;
           body.scan += dt / SCAN.seconds;
           if (body.scan >= 1) {

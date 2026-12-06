@@ -39,7 +39,17 @@ export const ASTEROIDS = 26;
 export const STARS = 420;
 
 /**
- * The seven bodies worth reaching. Positions are fractions of the sector so the
+ * Ship upgrades, bought with banked Data (keys 1/2/3). One tier each: the
+ * Vela leaves port plain and comes home famous, if the survey pays.
+ */
+export const UPGRADES = [
+  { id: 'engine', key: '1', name: 'ION ENGINE', cost: 70, blurb: 'thrust +35%' },
+  { id: 'plating', key: '2', name: 'HULL PLATING', cost: 80, blurb: 'hull 100 → 140' },
+  { id: 'scanner', key: '3', name: 'DEEP SCANNER', cost: 90, blurb: 'scan ring +70' }
+];
+
+/**
+ * The ten bodies worth reaching. Positions are fractions of the sector so the
  * chart reads the same at any sector size. `data` is what a finished scan pays.
  */
 export const BODIES = [
@@ -69,23 +79,35 @@ export const BODIES = [
   },
   {
     name: 'Anvil Prime', kind: 'forge', fx: 0.68, fy: 0.86, radius: 70, data: 65,
-    log: 'Anvil Prime charted: a forge world of iron rain. The last survey on the chart — the Vela is famous now.'
+    log: 'Anvil Prime charted: a forge world of iron rain. The survey pays for itself here, several times over.'
+  },
+  {
+    name: 'Saffra', kind: 'desert', fx: 0.93, fy: 0.32, radius: 50, data: 48,
+    log: 'Saffra charted: a dune sea under a brass sky. The wind writes the same sentence in the sand, over and over.'
+  },
+  {
+    name: 'The Shattered Crown', kind: 'shard', fx: 0.05, fy: 0.9, radius: 46, data: 58,
+    log: 'The Shattered Crown charted: a world that broke and never fell apart. Its pieces still hold formation, like mourners.'
+  },
+  {
+    name: 'The Monolith', kind: 'monolith', fx: 0.44, fy: 0.09, radius: 32, data: 85,
+    log: 'The Monolith charted: it is older than the star it orbits, and it was humming in a key PIP refuses to name. Nobody sleeps after this one.'
   }
 ];
 
 export const PALETTE = {
-  space: '#05070f',
-  nebulaA: 'rgba(64, 42, 120, 0.20)',
-  nebulaB: 'rgba(16, 78, 110, 0.18)',
-  nebulaC: 'rgba(120, 44, 66, 0.14)',
-  hull: '#e8eef7',
+  space: '#04120d',
+  nebulaA: 'rgba(226, 148, 52, 0.20)',
+  nebulaB: 'rgba(24, 128, 114, 0.20)',
+  nebulaC: 'rgba(150, 74, 40, 0.15)',
+  hull: '#f3ead8',
   accent: '#ffb454',
   good: '#7be3a8',
   bad: '#ff7a6b',
-  panel: 'rgba(10, 16, 30, 0.78)',
-  panelEdge: 'rgba(140, 180, 255, 0.35)',
-  text: '#eef2fa',
-  muted: '#93a3bd'
+  panel: 'rgba(6, 22, 19, 0.80)',
+  panelEdge: 'rgba(255, 180, 84, 0.38)',
+  text: '#f5efe2',
+  muted: '#a8b8a4'
 };
 
 export const FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
