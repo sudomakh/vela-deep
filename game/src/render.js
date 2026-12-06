@@ -1,17 +1,19 @@
-// Vela Deep — drawing. One canvas, camera centred on the ship and clamped to the
-// sector. Everything is painted from code: layered starfields and nebulae,
-// banded giants with ring systems, shining oceans, ember worlds cracked with
-// lava, a derelict station, a comet with a glass tail. The HUD keeps the
-// fiction: fuel and hull as ship's gauges, discoveries as a chart count, and
-// the discovery log down the right side like a captain's page.
+// Vela Deep — drawing, third age: a real 3D scene (three.js, vendored under
+// game/vendor/) under a 2D canvas HUD. The world stays a flat simulation —
+// the renderer lifts it: planets are lit spheres with procedural canvas
+// textures, the giant wears a ring system, the Monolith stands lit in teal,
+// and PIP the survey drone rides the Vela's wing in every frame. The house
+// palette is retro-warm: amber and teal over deep green-black space, a golden
+// parent star — deliberately not the purple-blue every other survey wears.
 
-import { BODIES, FONT, FUEL, PALETTE, SCAN, SECTOR, VIEW } from './config.js';
+import { ASTEROIDS, BODIES, FONT, FUEL, PALETTE, SECTOR, UPGRADES, VIEW } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
 export const SCREEN_OVER = 'over';
 
 const TAU = Math.PI * 2;
+const THREE = window.THREE;
 
 /** Deterministic 0..1 hash of a number, so sparkles and tints never flicker. */
 function hash(n) {
@@ -38,986 +40,1033 @@ export const ZOOM = 1.7;
 const VIS_W = VIEW.width / ZOOM;
 const VIS_H = VIEW.height / ZOOM;
 
+/* World plane -> three.js: world x stays x, world y becomes z, y is up. */
+const CAM_H = 350; // camera height above the plane
+const CAM_D = 252; // and this far south of the ship, looking north
+
 /* ------------------------------------------------------------------ */
-/* Background: deep-space gradient, layered nebulae, a 3-class starfield */
+/* Procedural canvas textures                                          */
 /* ------------------------------------------------------------------ */
 
-const NEBULA_TONES = [
-  { core: 'rgba(124, 74, 226, 0.66)', mid: 'rgba(74, 44, 156, 0.34)' },
-  { core: 'rgba(34, 142, 198, 0.60)', mid: 'rgba(18, 84, 134, 0.32)' },
-  { core: 'rgba(198, 68, 106, 0.54)', mid: 'rgba(122, 40, 76, 0.28)' }
-];
-const STAR_TINTS = ['#ffffff', '#d7e6ff', '#ffe9c4', '#ffc9c9', '#c9f2ff'];
-
-function drawBackground(ctx) {
-  const grad = ctx.createLinearGradient(0, 0, 0, VIEW.height);
-  grad.addColorStop(0, '#060a1a');
-  grad.addColorStop(0.5, '#04060f');
-  grad.addColorStop(1, '#02030a');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+function canvasTexture(w, h, paint) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  paint(c.getContext('2d'), w, h);
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding;
+  tex.anisotropy = 4;
+  return tex;
 }
 
-function drawNebulae(ctx, world) {
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  world.nebulae.forEach((neb, i) => {
-    const tone = NEBULA_TONES[neb.tone % NEBULA_TONES.length];
-    // Three soft layers: a wide wash, the body of the cloud, a brighter heart.
-    const layers = [
-      [neb.r * 1.25, tone.mid],
-      [neb.r * 0.82, tone.mid],
-      [neb.r * 0.45, tone.core]
-    ];
-    for (const [r, colour] of layers) {
-      const g = ctx.createRadialGradient(neb.x, neb.y, 0, neb.x, neb.y, r);
-      g.addColorStop(0, colour);
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(neb.x - r, neb.y - r, r * 2, r * 2);
+function bandsTexture(stops, wobble, seed) {
+  return canvasTexture(512, 256, (g, w, h) => {
+    let y = 0;
+    let i = 0;
+    while (y < h) {
+      const bh = 10 + hash(seed + i * 3.3) * 30;
+      g.fillStyle = stops[i % stops.length];
+      g.beginPath();
+      g.moveTo(0, y);
+      for (let x = 0; x <= w; x += 32) {
+        g.lineTo(x, y + Math.sin(x * 0.02 + seed + i * 1.7) * wobble);
+      }
+      g.lineTo(w, y + bh + wobble);
+      g.lineTo(0, y + bh + wobble);
+      g.closePath();
+      g.fill();
+      y += bh;
+      i += 1;
     }
-    // Offset wisps, so the cloud is not a perfect circle.
+  });
+}
+
+function planetTexture(kind, seed) {
+  switch (kind) {
+    case 'giant':
+      return bandsTexture(['#d99e4e', '#b97a34', '#ecc987', '#9c5f27', '#e2b96e', '#8f5426', '#dca856'], 3, seed);
+    case 'desert':
+      return bandsTexture(['#d9ab5e', '#c1903c', '#e5c078', '#a8742f', '#dcb26a'], 6, seed + 40);
+    case 'ocean':
+      return canvasTexture(512, 256, (g, w, h) => {
+        g.fillStyle = '#175d75';
+        g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 46; i += 1) {
+          const y = hash(seed + i * 1.31) * h;
+          const len = 60 + hash(seed + i * 2.7) * 220;
+          const x = hash(seed + i * 4.1) * w;
+          g.strokeStyle = `rgba(${90 + hash(i) * 60}, ${180 + hash(i * 3) * 40}, 200, ${0.10 + hash(i * 7) * 0.16})`;
+          g.lineWidth = 3 + hash(seed + i) * 9;
+          g.beginPath();
+          g.moveTo(x, y);
+          g.bezierCurveTo(x + len * 0.3, y - 12 + hash(i) * 24, x + len * 0.7, y + 12 - hash(i) * 24, x + len, y);
+          g.stroke();
+        }
+        for (let i = 0; i < 260; i += 1) {
+          g.fillStyle = `rgba(230, 250, 255, ${0.05 + hash(seed + i * 9.1) * 0.13})`;
+          g.fillRect(hash(seed + i * 3.7) * w, hash(seed + i * 6.3) * h, 2.4, 1.6);
+        }
+      });
+    case 'ember':
+    case 'forge':
+      return canvasTexture(512, 256, (g, w, h) => {
+        g.fillStyle = kind === 'ember' ? '#191114' : '#241b16';
+        g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 380; i += 1) {
+          const v = 18 + hash(seed + i * 1.9) * 30;
+          g.fillStyle = `rgb(${v + 14}, ${v * 0.8}, ${v * 0.62})`;
+          g.beginPath();
+          g.arc(hash(seed + i * 3.3) * w, hash(seed + i * 5.1) * h, 2 + hash(seed + i) * 9, 0, TAU);
+          g.fill();
+        }
+        // Glowing cracks: random walks that branch like lightning in rock.
+        g.lineCap = 'round';
+        for (let i = 0; i < 30; i += 1) {
+          let x = hash(seed + i * 7.7) * w;
+          let y = hash(seed + i * 3.9) * h;
+          g.strokeStyle = kind === 'ember' ? 'rgba(255, 122, 46, 0.95)' : 'rgba(255, 158, 64, 0.9)';
+          g.shadowColor = '#ff6a1e';
+          g.shadowBlur = 9;
+          g.lineWidth = 1.4 + hash(seed + i) * 1.8;
+          g.beginPath();
+          g.moveTo(x, y);
+          const steps = 5 + Math.floor(hash(seed + i * 11) * 6);
+          for (let s = 0; s < steps; s += 1) {
+            x += (hash(seed + i * 13 + s * 3) - 0.42) * 52;
+            y += (hash(seed + i * 17 + s * 5) - 0.5) * 30;
+            g.lineTo(x, y);
+          }
+          g.stroke();
+        }
+        g.shadowBlur = 0;
+      });
+    case 'ice':
+      return canvasTexture(512, 256, (g, w, h) => {
+        g.fillStyle = '#c4e2ee';
+        g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 30; i += 1) {
+          g.fillStyle = `rgba(255, 255, 255, ${0.12 + hash(seed + i) * 0.2})`;
+          g.beginPath();
+          g.arc(hash(seed + i * 2.9) * w, hash(seed + i * 4.7) * h, 14 + hash(seed + i * 7) * 44, 0, TAU);
+          g.fill();
+        }
+        g.strokeStyle = 'rgba(110, 170, 200, 0.55)';
+        for (let i = 0; i < 22; i += 1) {
+          let x = hash(seed + i * 5.3) * w;
+          let y = hash(seed + i * 8.1) * h;
+          g.lineWidth = 1 + hash(seed + i) * 1.4;
+          g.beginPath();
+          g.moveTo(x, y);
+          for (let s = 0; s < 4; s += 1) {
+            x += (hash(seed + i + s) - 0.5) * 60;
+            y += (hash(seed + i * 2 + s) - 0.5) * 34;
+            g.lineTo(x, y);
+          }
+          g.stroke();
+        }
+      });
+    case 'shard':
+      return canvasTexture(512, 256, (g, w, h) => {
+        g.fillStyle = '#57665f';
+        g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 300; i += 1) {
+          const v = 60 + hash(seed + i * 2.3) * 46;
+          g.fillStyle = `rgb(${v * 0.82}, ${v}, ${v * 0.9})`;
+          g.beginPath();
+          g.arc(hash(seed + i * 3.1) * w, hash(seed + i * 4.9) * h, 3 + hash(seed + i) * 12, 0, TAU);
+          g.fill();
+        }
+        g.strokeStyle = 'rgba(110, 255, 224, 0.85)';
+        g.shadowColor = '#3ef2c8';
+        g.shadowBlur = 8;
+        for (let i = 0; i < 16; i += 1) {
+          let x = hash(seed + i * 6.7) * w;
+          let y = hash(seed + i * 9.3) * h;
+          g.lineWidth = 1.6;
+          g.beginPath();
+          g.moveTo(x, y);
+          for (let s = 0; s < 5; s += 1) {
+            x += (hash(seed + i * 3 + s) - 0.5) * 70;
+            y += (hash(seed + i * 5 + s) - 0.5) * 40;
+            g.lineTo(x, y);
+          }
+          g.stroke();
+        }
+        g.shadowBlur = 0;
+      });
+    default:
+      return bandsTexture(['#b9cdd2', '#93aeb6', '#cfe0e4'], 2, seed);
+  }
+}
+
+/** A soft radial glow sprite texture in one colour. */
+function glowTexture(r, gcol, b, inner = 1) {
+  return canvasTexture(128, 128, (g) => {
+    const grad = g.createRadialGradient(64, 64, 2, 64, 64, 64);
+    grad.addColorStop(0, `rgba(255, 250, 238, ${0.9 * inner})`);
+    grad.addColorStop(0.25, `rgba(${r}, ${gcol}, ${b}, ${0.55 * inner})`);
+    grad.addColorStop(1, `rgba(${r}, ${gcol}, ${b}, 0)`);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+  });
+}
+
+const GLOW_TONES = {
+  giant: [255, 176, 92],
+  ocean: [96, 200, 235],
+  ember: [255, 110, 50],
+  ice: [180, 225, 255],
+  forge: [255, 150, 70],
+  comet: [190, 230, 255],
+  station: [170, 200, 235],
+  desert: [255, 196, 96],
+  shard: [110, 255, 224],
+  monolith: [64, 242, 200]
+};
+
+function labelSprite(name, charted) {
+  const c = document.createElement('canvas');
+  c.width = 640;
+  c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(4, 20, 15, 0.74)';
+  g.strokeStyle = charted ? 'rgba(123, 227, 168, 0.9)' : 'rgba(255, 180, 84, 0.75)';
+  g.lineWidth = 4;
+  g.beginPath();
+  g.roundRect(106, 26, 428, 76, 38);
+  g.fill();
+  g.stroke();
+  g.font = '700 44px "Segoe UI", system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  const label = charted ? `✓ ${name}` : name;
+  let size = 44;
+  while (g.measureText(label).width > 400 && size > 24) {
+    size -= 3;
+    g.font = `700 ${size}px "Segoe UI", system-ui, sans-serif`;
+  }
+  g.fillStyle = charted ? '#a9f0c6' : '#f5efe2';
+  g.fillText(label, 320, 66);
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(168, 33.6, 1);
+  return sprite;
+}
+
+/* ------------------------------------------------------------------ */
+/* Scene construction (once)                                           */
+/* ------------------------------------------------------------------ */
+
+let R = null; // the render state, built on first draw
+
+function makeGlowSprite(tone, scale, opacity) {
+  const [r, g, b] = tone;
+  const mat = new THREE.SpriteMaterial({
+    map: glowTexture(r, g, b),
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(scale, scale, 1);
+  return sprite;
+}
+
+function buildBodyNode(def, index) {
+  const group = new THREE.Group();
+  const r = def.radius;
+  const tone = GLOW_TONES[def.kind] || [255, 200, 120];
+  const node = { def, group, spin: (hash(index * 7.3) - 0.5) * 0.14 };
+
+  const glow = makeGlowSprite(tone, r * 3.6, 0.5);
+  group.add(glow);
+  node.glow = glow;
+
+  if (def.kind === 'monolith') {
+    // The slab: near-black, standing tall out of the plane, glyphs burning
+    // teal down its face, shards in slow orbit, its own cold light.
+    const glyphTex = canvasTexture(256, 512, (g, w, h) => {
+      g.fillStyle = '#05080a';
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = 'rgba(64, 242, 200, 0.95)';
+      g.shadowColor = '#3ef2c8';
+      g.shadowBlur = 12;
+      for (let col = 0; col < 3; col += 1) {
+        let y = 30 + hash(index + col) * 30;
+        while (y < h - 40) {
+          const len = 12 + hash(y * 0.37 + col * 9) * 26;
+          if (hash(y * 1.13 + col) > 0.3) g.fillRect(44 + col * 62, y, len, 7);
+          y += 26 + hash(y + col * 31) * 30;
+        }
+      }
+      g.shadowBlur = 0;
+    });
+    const slabMat = new THREE.MeshStandardMaterial({
+      color: 0x11161a, roughness: 0.32, metalness: 0.65,
+      emissive: 0x2ef2c8, emissiveIntensity: 0.85, emissiveMap: glyphTex, map: glyphTex
+    });
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(30, 104, 10), slabMat);
+    slab.position.y = 40;
+    slab.rotation.y = 0.5;
+    group.add(slab);
+    node.spinTarget = slab;
+    const light = new THREE.PointLight(0x3ef2c8, 1.5, 560);
+    light.position.y = 46;
+    group.add(light);
+    node.light = light;
+    const shardGeo = new THREE.DodecahedronGeometry(4.5);
+    const shardMat = new THREE.MeshStandardMaterial({ color: 0x3d4a46, roughness: 0.9, flatShading: true });
+    node.orbiters = [];
+    for (let i = 0; i < 6; i += 1) {
+      const s = new THREE.Mesh(shardGeo, shardMat);
+      group.add(s);
+      node.orbiters.push(s);
+    }
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(r * 1.5, 40),
+      new THREE.MeshBasicMaterial({ color: 0x0d2a24, transparent: true, opacity: 0.55, depthWrite: false })
+    );
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.y = -1.5;
+    group.add(disc);
+  } else if (def.kind === 'station') {
+    const metal = new THREE.MeshStandardMaterial({ color: 0x93a3ad, roughness: 0.42, metalness: 0.85 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x39434b, roughness: 0.6, metalness: 0.7 });
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(7.5, 7.5, 58, 14), metal);
+    core.rotation.z = Math.PI / 2;
+    group.add(core);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(24, 3.2, 10, 36), dark);
+    ring.rotation.y = Math.PI / 2;
+    group.add(ring);
+    node.spinTarget = ring;
+    const panelTex = canvasTexture(128, 64, (g, w, h) => {
+      g.fillStyle = '#12333d';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = 'rgba(120, 220, 210, 0.5)';
+      for (let x = 0; x <= w; x += 16) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+      for (let y = 0; y <= h; y += 16) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    });
+    const panelMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.35, metalness: 0.4, emissive: 0x0d3a44, emissiveIntensity: 0.5, emissiveMap: panelTex });
+    for (const side of [-1, 1]) {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(36, 1.6, 15), panelMat);
+      p.position.set(side * 30, 6, 0);
+      p.rotation.y = side * 0.22;
+      group.add(p);
+    }
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff5a4a });
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(2.6, 10, 10), beaconMat);
+    beacon.position.y = 13;
+    group.add(beacon);
+    node.beaconMat = beaconMat;
+    group.position.y = 7;
+  } else if (def.kind === 'comet') {
+    const geo = new THREE.IcosahedronGeometry(r, 1);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i += 1) {
+      const j = 0.78 + hash(i * 3.71 + index) * 0.45;
+      pos.setXYZ(i, pos.getX(i) * j, pos.getY(i) * j * 0.82, pos.getZ(i) * j);
+    }
+    geo.computeVertexNormals();
+    const rock = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+      map: planetTexture('comet', index * 13 + 5), roughness: 0.85, flatShading: true
+    }));
+    group.add(rock);
+    node.spinTarget = rock;
+    const tailMat = new THREE.MeshBasicMaterial({
+      color: 0x9fd4ef, transparent: true, opacity: 0.30,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false
+    });
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(r * 0.85, r * 6.4, 20, 1, true), tailMat);
+    tail.position.set(-r * 3.4, r * 0.5, -r * 1.2);
+    tail.rotation.z = -Math.PI / 2 - 0.16;
+    tail.rotation.y = 0.34;
+    group.add(tail);
+  } else {
+    // Planets proper: a lit sphere, an atmosphere shell, a slow spin.
+    const tex = planetTexture(def.kind, index * 13 + 5);
+    const mat = def.kind === 'ocean'
+      ? new THREE.MeshPhongMaterial({ map: tex, shininess: 55, specular: new THREE.Color(0x86c9dd) })
+      : new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, metalness: 0.02 });
+    if (def.kind === 'ember' || def.kind === 'forge' || def.kind === 'shard') {
+      mat.emissive = new THREE.Color(def.kind === 'shard' ? 0x1d5c4a : 0xb33c08);
+      mat.emissiveMap = tex;
+      mat.emissiveIntensity = def.kind === 'shard' ? 0.8 : 1.05;
+    }
+    const sphere = new THREE.Mesh(new THREE.SphereGeometry(r, 44, 30), mat);
+    sphere.rotation.z = 0.18;
+    group.add(sphere);
+    node.spinTarget = sphere;
+    const shell = new THREE.Mesh(
+      new THREE.SphereGeometry(r * 1.13, 32, 22),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(tone[0] / 255, tone[1] / 255, tone[2] / 255),
+        transparent: true, opacity: 0.15, side: THREE.BackSide,
+        blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+      })
+    );
+    group.add(shell);
+    if (def.kind === 'giant') {
+      // Ring bands run radially: the canvas v axis maps to ring radius.
+      const ringTex = canvasTexture(16, 256, (g, w, h) => {
+        for (let y = 0; y < h; y += 1) {
+          const t = y / h;
+          const a = 0.10 + 0.62 * Math.abs(Math.sin(t * 20) * 0.6 + Math.sin(t * 43 + 2) * 0.4);
+          g.fillStyle = `rgba(233, 192, 118, ${a})`;
+          g.fillRect(0, y, w, 1);
+        }
+      });
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(r * 1.38, r * 2.05, 96, 1),
+        new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+      );
+      ring.rotation.x = -Math.PI / 2 + 0.34;
+      ring.rotation.y = 0.12;
+      group.add(ring);
+    }
+    if (def.kind === 'shard') {
+      // The Crown never fell apart: a ring of its own broken pieces.
+      const fragGeo = new THREE.DodecahedronGeometry(3.6);
+      const fragMat = new THREE.MeshStandardMaterial({ color: 0x67766e, roughness: 0.95, flatShading: true });
+      const frags = new THREE.InstancedMesh(fragGeo, fragMat, 42);
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      const e = new THREE.Euler();
+      for (let i = 0; i < 42; i += 1) {
+        const a = (i / 42) * TAU + hash(i * 3.3) * 0.3;
+        const rr = r * (1.45 + hash(i * 7.1) * 0.5);
+        e.set(hash(i) * 3, hash(i * 2) * 3, hash(i * 3) * 3);
+        q.setFromEuler(e);
+        const s = 0.6 + hash(i * 5.7) * 1.1;
+        m.compose(new THREE.Vector3(Math.cos(a) * rr, (hash(i * 9.4) - 0.5) * 14, Math.sin(a) * rr), q, new THREE.Vector3(s, s, s));
+        frags.setMatrixAt(i, m);
+      }
+      group.add(frags);
+    }
+  }
+
+  // Name plate and the flat survey rings live above the plane picture.
+  const label = labelSprite(def.name, false);
+  label.position.set(0, def.kind === 'monolith' ? 122 : r * 0.35 + 16, -(r + 40));
+  group.add(label);
+  node.label = label;
+  node.labelCharted = labelSprite(def.name, true);
+  node.labelCharted.position.copy(label.position);
+  node.labelCharted.visible = false;
+  group.add(node.labelCharted);
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xffb454, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false
+  });
+  const scanRing = new THREE.Mesh(new THREE.RingGeometry(0.984, 1.0, 72), ringMat);
+  scanRing.rotation.x = -Math.PI / 2;
+  scanRing.position.y = 1.2;
+  group.add(scanRing);
+  node.scanRing = scanRing;
+  node.ringMat = ringMat;
+
+  const doneMat = new THREE.MeshBasicMaterial({
+    color: 0x7be3a8, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false
+  });
+  const doneRing = new THREE.Mesh(new THREE.RingGeometry(0.94, 1.0, 72), doneMat);
+  doneRing.rotation.x = -Math.PI / 2;
+  doneRing.position.y = 1.0;
+  doneRing.visible = false;
+  group.add(doneRing);
+  node.doneRing = doneRing;
+
+  const arcMat = new THREE.MeshBasicMaterial({
+    color: 0xffe1a8, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false
+  });
+  node.arcMat = arcMat;
+  node.arc = null;
+  node.arcShown = -1;
+
+  group.position.set(def.fx * SECTOR.width, 0, def.fy * SECTOR.height);
+  return node;
+}
+
+function buildShip() {
+  const ship = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0xe9e1cd, roughness: 0.34, metalness: 0.55 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x3a4148, roughness: 0.5, metalness: 0.7 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0xd97c2b, roughness: 0.45, metalness: 0.4 });
+
+  const fuselage = new THREE.Mesh(new THREE.CapsuleGeometry(5.6, 15, 6, 12), hullMat);
+  fuselage.rotation.z = Math.PI / 2;
+  ship.add(fuselage);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(5.4, 11, 14), accentMat);
+  nose.rotation.z = -Math.PI / 2;
+  nose.position.x = 15.5;
+  ship.add(nose);
+  const cockpit = new THREE.Mesh(
+    new THREE.SphereGeometry(3.6, 14, 12),
+    new THREE.MeshStandardMaterial({ color: 0x1c2422, roughness: 0.15, metalness: 0.3, emissive: 0xffb454, emissiveIntensity: 0.9 })
+  );
+  cockpit.scale.set(1.25, 0.72, 0.9);
+  cockpit.position.set(6.5, 3.4, 0);
+  ship.add(cockpit);
+  for (const side of [-1, 1]) {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(11, 1.1, 17), darkMat);
+    wing.position.set(-7.5, -0.4, side * 9.5);
+    wing.rotation.y = side * -0.38;
+    ship.add(wing);
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.5, 3.4),
+      new THREE.MeshStandardMaterial({ color: 0x552200, emissive: 0xff8a3c, emissiveIntensity: 1.6 }));
+    tip.position.set(-11.5, -0.4, side * 16.6);
+    ship.add(tip);
+    const nav = new THREE.Mesh(new THREE.SphereGeometry(1.5, 8, 8),
+      new THREE.MeshBasicMaterial({ color: side < 0 ? 0xff4a3c : 0x51ff9a }));
+    nav.position.set(-4, 0.6, side * 13.5);
+    ship.add(nav);
+    if (side < 0) ship.userData.navL = nav; else ship.userData.navR = nav;
+  }
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(8, 6.5, 1), accentMat);
+  fin.position.set(-9.5, 3.6, 0);
+  fin.rotation.z = 0.35;
+  ship.add(fin);
+
+  // Engine flame: two additive cones, lit by one real point light.
+  const flame = new THREE.Group();
+  const outer = new THREE.Mesh(
+    new THREE.ConeGeometry(4.4, 19, 14, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xff7a26, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })
+  );
+  outer.rotation.z = -Math.PI / 2;
+  outer.position.x = -9.5;
+  flame.add(outer);
+  const inner = new THREE.Mesh(
+    new THREE.ConeGeometry(2.3, 12, 12, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xffe2ae, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })
+  );
+  inner.rotation.z = -Math.PI / 2;
+  inner.position.x = -6;
+  flame.add(inner);
+  flame.position.x = -11;
+  ship.add(flame);
+  const engineLight = new THREE.PointLight(0xff9a3c, 0.5, 300);
+  engineLight.position.set(-14, 2, 0);
+  ship.add(engineLight);
+  ship.userData.flame = flame;
+  ship.userData.engineLight = engineLight;
+  return ship;
+}
+
+function buildPip() {
+  // PIP: a palm-sized survey drone — teal shell, one huge amber eye, a
+  // humming ring. It rides the Vela's port wing and photobombs every frame.
+  const pip = new THREE.Group();
+  const shell = new THREE.Mesh(
+    new THREE.SphereGeometry(4.4, 18, 14),
+    new THREE.MeshStandardMaterial({ color: 0x1f8a7a, roughness: 0.3, metalness: 0.6 })
+  );
+  shell.scale.set(1.15, 0.88, 1);
+  pip.add(shell);
+  const eye = new THREE.Mesh(
+    new THREE.SphereGeometry(2.3, 14, 12),
+    new THREE.MeshStandardMaterial({ color: 0x201404, emissive: 0xffc46b, emissiveIntensity: 2.4, roughness: 0.2 })
+  );
+  eye.position.set(3.4, 0.7, 0);
+  pip.add(eye);
+  const eyeGlow = makeGlowSprite([255, 196, 107], 17, 0.65);
+  eyeGlow.position.set(4.4, 0.7, 0);
+  pip.add(eyeGlow);
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(6.4, 0.7, 8, 28),
+    new THREE.MeshStandardMaterial({ color: 0xd9c9a3, roughness: 0.35, metalness: 0.8, emissive: 0x694d1f, emissiveIntensity: 0.5 })
+  );
+  ring.rotation.x = Math.PI / 2.4;
+  pip.add(ring);
+  pip.userData.ring = ring;
+  const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 5, 6),
+    new THREE.MeshStandardMaterial({ color: 0x8a97a3, metalness: 0.8, roughness: 0.4 }));
+  stalk.position.set(-2.4, 5, 0);
+  stalk.rotation.z = 0.4;
+  pip.add(stalk);
+  const tipMat = new THREE.MeshBasicMaterial({ color: 0xffb454 });
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(1.15, 8, 8), tipMat);
+  tip.position.set(-3.4, 7.3, 0);
+  pip.add(tip);
+  pip.userData.tipMat = tipMat;
+  for (const side of [-1, 1]) {
+    const pod = new THREE.Mesh(new THREE.SphereGeometry(1.7, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0x14524a, roughness: 0.4, metalness: 0.5 }));
+    pod.scale.set(1.3, 0.8, 0.8);
+    pod.position.set(-1.5, -1.2, side * 4.6);
+    pip.add(pod);
+  }
+  return pip;
+}
+
+const BELT_LEGS = [
+  [[0.45, 0.38], [0.55, 0.52]],
+  [[0.55, 0.52], [0.68, 0.86]],
+  [[0.68, 0.86], [0.86, 0.62]],
+  [[0.55, 0.52], [0.30, 0.72]],
+  [[0.30, 0.72], [0.10, 0.55]],
+  [[0.55, 0.52], [0.78, 0.16]],
+  [[0.45, 0.38], [0.44, 0.09]], // start -> the Monolith: its own debris court
+  [[0.55, 0.52], [0.44, 0.09]]
+];
+const BELT_COUNT = 416;
+
+function init() {
+  const glCanvas = document.createElement('canvas');
+  glCanvas.id = 'gl';
+  document.body.insertBefore(glCanvas, document.body.firstChild);
+  const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true });
+  renderer.setSize(VIEW.width, VIEW.height, false);
+  renderer.setPixelRatio(1);
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
+  renderer.setClearColor(0x04120d, 1);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x04120d, 0.00034);
+  const camera = new THREE.PerspectiveCamera(50, VIEW.width / VIEW.height, 1, 9000);
+
+  scene.add(new THREE.HemisphereLight(0xffe3b8, 0x0b2f28, 0.6));
+  const sunLight = new THREE.DirectionalLight(0xffd9a0, 1.25);
+  scene.add(sunLight);
+  scene.add(sunLight.target);
+
+  // The golden parent star: halo + core sprites that ride with the camera.
+  const sun = new THREE.Group();
+  sun.add(makeGlowSprite([255, 196, 110], 900, 0.55));
+  sun.add(makeGlowSprite([255, 232, 175], 300, 0.95));
+  scene.add(sun);
+
+  // Starfield: three depths of warm-tinted points in a box around the play.
+  const starGroup = new THREE.Group();
+  const starLayers = [
+    { n: 900, size: 1.7, opacity: 0.75 },
+    { n: 420, size: 2.8, opacity: 0.9 },
+    { n: 130, size: 4.4, opacity: 1 }
+  ];
+  for (const [li, layer] of starLayers.entries()) {
+    const pos = new Float32Array(layer.n * 3);
+    const col = new Float32Array(layer.n * 3);
+    const tints = [[1, 1, 1], [0.92, 0.97, 1], [1, 0.93, 0.8], [1, 0.85, 0.72], [0.85, 1, 0.95]];
+    for (let i = 0; i < layer.n; i += 1) {
+      pos[i * 3] = (hash(i * 3.1 + li * 91) - 0.5) * 5600;
+      pos[i * 3 + 1] = -60 - hash(i * 5.7 + li * 57) * 500 + (li === 2 ? 260 * hash(i * 9.3) : 0);
+      pos[i * 3 + 2] = (hash(i * 7.9 + li * 31) - 0.5) * 5600;
+      const t = tints[Math.floor(hash(i * 1.7 + li) * tints.length)];
+      col[i * 3] = t[0];
+      col[i * 3 + 1] = t[1];
+      col[i * 3 + 2] = t[2];
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const mat = new THREE.PointsMaterial({
+      size: layer.size, sizeAttenuation: false, vertexColors: true,
+      transparent: true, opacity: layer.opacity, depthWrite: false, fog: false
+    });
+    starGroup.add(new THREE.Points(geo, mat));
+  }
+  scene.add(starGroup);
+
+  const bodies = BODIES.map((def, i) => {
+    const node = buildBodyNode(def, i);
+    scene.add(node.group);
+    return node;
+  });
+
+  // Simulated asteroids: one instanced mesh, matrices per frame.
+  const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0xa08b6d, roughness: 0.95, flatShading: true });
+  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, ASTEROIDS);
+  rocks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(rocks);
+
+  // The decorative belt along the survey legs (+ the Monolith's court).
+  const belt = new THREE.InstancedMesh(rockGeo, rockMat.clone(), BELT_COUNT);
+  {
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler();
+    let placed = 0;
+    for (const [[afx, afy], [bfx, bfy]] of BELT_LEGS) {
+      const ax = afx * SECTOR.width;
+      const ay = afy * SECTOR.height;
+      const dx = (bfx - afx) * SECTOR.width;
+      const dy = (bfy - afy) * SECTOR.height;
+      const len = Math.hypot(dx, dy);
+      for (let i = 0; i < 52 && placed < BELT_COUNT; i += 1) {
+        placed += 1;
+        const t = hash(placed * 3.17);
+        const off = (hash(placed * 7.71) - 0.5) * 300;
+        const x = ax + dx * t + (-dy / len) * off;
+        const z = ay + dy * t + (dx / len) * off;
+        const s = 2.5 + hash(placed * 5.33) * 7.5;
+        e.set(hash(placed) * 3, hash(placed * 2.2) * 3, hash(placed * 4.1) * 3);
+        q.setFromEuler(e);
+        m.compose(new THREE.Vector3(x, (hash(placed * 6.3) - 0.5) * 22, z), q, new THREE.Vector3(s, s * 0.8, s));
+        belt.setMatrixAt(placed - 1, m);
+      }
+    }
+    belt.count = placed;
+  }
+  scene.add(belt);
+
+  // Nebulae get built per world (positions live on the world object).
+  const nebulaGroup = new THREE.Group();
+  scene.add(nebulaGroup);
+
+  const ship = buildShip();
+  ship.scale.setScalar(1.6); // visual bulk only — the sim keeps its own radius
+  scene.add(ship);
+  const pip = buildPip();
+  pip.scale.setScalar(1.3);
+  scene.add(pip);
+
+  // Fuel pods.
+  const podProto = new THREE.Group();
+  const can = new THREE.Mesh(
+    new THREE.CylinderGeometry(5, 5, 13, 12),
+    new THREE.MeshStandardMaterial({ color: 0xd98a2e, roughness: 0.4, metalness: 0.5 })
+  );
+  podProto.add(can);
+  const win = new THREE.Mesh(new THREE.BoxGeometry(5.5, 3.4, 5.5), new THREE.MeshBasicMaterial({ color: 0xa4ffc0 }));
+  win.position.y = 1;
+  podProto.add(win);
+  podProto.add(makeGlowSprite([255, 180, 84], 52, 0.5));
+  const pods = [];
+  for (let i = 0; i < 6; i += 1) {
+    const p = podProto.clone();
+    scene.add(p);
+    pods.push(p);
+  }
+
+  // Distress beacon buoy.
+  const beacon = new THREE.Group();
+  const buoy = new THREE.Mesh(new THREE.SphereGeometry(5, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0xd8dee2, roughness: 0.35, metalness: 0.6, emissive: 0x2ee6c8, emissiveIntensity: 0.7 }));
+  beacon.add(buoy);
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.6, 3.4, 130, 10, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x2ee6c8, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })
+  );
+  beam.position.y = 65;
+  beacon.add(beam);
+  beacon.add(makeGlowSprite([46, 230, 200], 90, 0.6));
+  beacon.visible = false;
+  scene.add(beacon);
+
+  // Trails: ship (amber) and PIP (teal), fading point ribbons.
+  function makeTrail(color, n, size) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    const mat = new THREE.PointsMaterial({
+      size, sizeAttenuation: true, vertexColors: true, transparent: true,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    const points = new THREE.Points(geo, mat);
+    points.frustumCulled = false;
+    scene.add(points);
+    return { points, history: [], color: new THREE.Color(color), n };
+  }
+  const shipTrail = makeTrail(0xff9a3c, 70, 7);
+  const pipTrail = makeTrail(0x2ee6c8, 40, 5);
+
+  // The veil backdrop planet, parented to the camera for title/end screens.
+  scene.add(camera);
+  const veilPlanet = new THREE.Group();
+  const veilSphere = new THREE.Mesh(new THREE.SphereGeometry(238, 44, 30),
+    new THREE.MeshStandardMaterial({ map: planetTexture('giant', 71), roughness: 0.9 }));
+  veilPlanet.add(veilSphere);
+  const veilRing = new THREE.Mesh(
+    new THREE.RingGeometry(238 * 1.38, 238 * 2.05, 96, 1),
+    new THREE.MeshBasicMaterial({ color: 0xf5d9a8, transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false })
+  );
+  veilRing.rotation.x = -Math.PI / 2 + 0.34;
+  veilPlanet.add(veilRing);
+  veilPlanet.position.set(310, -330, -660);
+  veilPlanet.visible = false;
+  camera.add(veilPlanet);
+  const veilLight = new THREE.PointLight(0xffd9a0, 1.3, 0);
+  veilLight.position.set(-260, 320, 160);
+  camera.add(veilLight);
+
+  R = {
+    renderer, scene, camera, sun, sunLight, starGroup, nebulaGroup, bodies,
+    rocks, ship, pip, pods, beacon, shipTrail, pipTrail, veilPlanet, veilSphere, veilRing,
+    nebulaeBuiltFor: null, lastAngle: 0, bank: 0, trailClock: 0, veilKind: null, navMark: null
+  };
+  return R;
+}
+
+function buildNebulae(world) {
+  const tones = [[232, 150, 52], [38, 178, 160], [198, 90, 50]];
+  world.nebulae.forEach((neb, i) => {
+    const tone = tones[neb.tone % tones.length];
+    const layers = [[2.6, 0.13], [1.7, 0.17], [0.95, 0.2]];
+    for (const [mult, op] of layers) {
+      const s = makeGlowSprite(tone, neb.r * mult, op);
+      s.position.set(neb.x, -30, neb.y);
+      R.nebulaGroup.add(s);
+    }
     for (let k = 0; k < 3; k += 1) {
       const a = hash(i * 17 + k * 5) * TAU;
       const d = neb.r * (0.3 + hash(i * 31 + k) * 0.4);
-      const wx = neb.x + Math.cos(a) * d;
-      const wy = neb.y + Math.sin(a) * d * 0.7;
-      const wr = neb.r * (0.28 + hash(i * 7 + k * 13) * 0.22);
-      const g = ctx.createRadialGradient(wx, wy, 0, wx, wy, wr);
-      g.addColorStop(0, tone.core);
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(wx - wr, wy - wr, wr * 2, wr * 2);
+      const s = makeGlowSprite(tone, neb.r * (0.55 + hash(i * 7 + k * 13) * 0.45), 0.15);
+      s.position.set(neb.x + Math.cos(a) * d, -24, neb.y + Math.sin(a) * d * 0.7);
+      R.nebulaGroup.add(s);
     }
   });
-  ctx.restore();
+  R.nebulaeBuiltFor = world;
 }
 
-function drawStars(ctx, world) {
-  for (const star of world.stars) {
-    const phase = hash(star.x * 0.37 + star.y * 0.91) * TAU;
-    const twinkle = 0.6 + 0.4 * Math.sin(world.time * (0.9 + star.tw * 1.6) + phase);
-    const tint = STAR_TINTS[Math.floor(hash(star.x * 1.3 + star.y * 2.1) * STAR_TINTS.length)];
-    const alpha = (0.42 + 0.58 * star.tw) * twinkle;
-    if (star.r > 1.55) {
-      // Bright stars get a soft halo and, for the brightest, a sparkle cross.
-      const halo = ctx.createRadialGradient(star.x, star.y, 0, star.x, star.y, star.r * 4.2);
-      halo.addColorStop(0, `rgba(200, 220, 255, ${0.20 * twinkle})`);
-      halo.addColorStop(1, 'rgba(200, 220, 255, 0)');
-      ctx.fillStyle = halo;
-      ctx.fillRect(star.x - star.r * 4.2, star.y - star.r * 4.2, star.r * 8.4, star.r * 8.4);
-      if (hash(star.x * 3.7 - star.y) > 0.55) {
-        ctx.strokeStyle = `rgba(220, 235, 255, ${0.35 * twinkle})`;
-        ctx.lineWidth = 1;
-        const s = star.r * 3.4;
-        ctx.beginPath();
-        ctx.moveTo(star.x - s, star.y);
-        ctx.lineTo(star.x + s, star.y);
-        ctx.moveTo(star.x, star.y - s);
-        ctx.lineTo(star.x, star.y + s);
-        ctx.stroke();
+/* ------------------------------------------------------------------ */
+/* Per-frame sync: the simulation's state, worn by the 3D scene        */
+/* ------------------------------------------------------------------ */
+
+const _m4 = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _v = new THREE.Vector3();
+const _s = new THREE.Vector3();
+
+function pushTrail(trail, x, y, z) {
+  trail.history.unshift({ x, y, z });
+  if (trail.history.length > trail.n) trail.history.pop();
+  const pos = trail.points.geometry.attributes.position;
+  const col = trail.points.geometry.attributes.color;
+  for (let i = 0; i < trail.n; i += 1) {
+    const p = trail.history[Math.min(i, trail.history.length - 1)] || { x, y, z };
+    pos.setXYZ(i, p.x, p.y, p.z);
+    const fade = Math.pow(1 - i / trail.n, 1.6);
+    col.setXYZ(i, trail.color.r * fade, trail.color.g * fade, trail.color.b * fade);
+  }
+  pos.needsUpdate = true;
+  col.needsUpdate = true;
+}
+
+function syncScene(world, screen) {
+  const t = world.time;
+  const ship = world.ship;
+
+  // Camera: high astern of the ship, looking down the plane at it.
+  const tx = ship.x;
+  const tz = ship.y;
+  R.camera.position.set(tx, CAM_H, tz + CAM_D);
+  R.camera.lookAt(tx, 0, tz - 26);
+  R.sun.position.set(tx - 620, 330, tz - 1500);
+  R.sunLight.position.set(tx - 420, 640, tz - 330);
+  R.sunLight.target.position.set(tx, 0, tz);
+  if (world.event && world.event.type === 'storm') {
+    R.sunLight.intensity = 0.92 + Math.sin(t * 31) * 0.22 + Math.sin(t * 57) * 0.12;
+  } else {
+    R.sunLight.intensity = 1.1;
+  }
+  R.starGroup.position.set(tx, 0, tz);
+
+  // Bodies.
+  world.bodies.forEach((body, i) => {
+    const node = R.bodies[i];
+    if (node.spinTarget) {
+      if (node.def.kind === 'monolith') node.spinTarget.rotation.y = 0.5 + Math.sin(t * 0.11 + body.phase) * 0.1;
+      else if (node.def.kind === 'station') node.spinTarget.rotation.x = t * 0.25 + body.phase;
+      else node.spinTarget.rotation.y = t * 0.03 * (i % 2 ? 1 : -1) + body.phase;
+    }
+    if (node.orbiters) {
+      node.orbiters.forEach((s, k) => {
+        const a = t * (0.24 + k * 0.05) + k * 1.7 + body.phase;
+        s.position.set(Math.cos(a) * 52, 18 + Math.sin(t * 0.6 + k * 2.1) * 16, Math.sin(a) * 52);
+        s.rotation.set(a * 1.3, a * 0.7, 0);
+      });
+      node.light.intensity = 1.3 + Math.sin(t * 1.7 + body.phase) * 0.45;
+    }
+    if (node.beaconMat) node.beaconMat.color.setHex(Math.sin(t * 4 + body.phase) > 0 ? 0xff5a4a : 0x571d16);
+    const range = body.radius + world.scanRange;
+    node.scanRing.scale.set(range, range, 1);
+    node.ringMat.opacity = world.scanTarget === i ? 0.65 + 0.3 * Math.sin(t * 6) : 0.32;
+    node.ringMat.color.setHex(body.charted ? 0x7be3a8 : 0xffb454);
+    node.doneRing.visible = body.charted;
+    node.doneRing.scale.set(body.radius + 16, body.radius + 16, 1);
+    node.label.visible = !body.charted;
+    node.labelCharted.visible = body.charted;
+    node.glow.material.opacity = body.charted ? 0.34 : 0.5;
+    // Scan progress arc, rebuilt only when the shown fraction moves.
+    const shown = world.scanTarget === i || body.charted ? body.scan : 0;
+    if (Math.abs(shown - node.arcShown) > 0.01) {
+      node.arcShown = shown;
+      if (node.arc) {
+        node.group.remove(node.arc);
+        node.arc.geometry.dispose();
+        node.arc = null;
+      }
+      if (shown > 0.01) {
+        const rr = body.radius + world.scanRange * 0.55;
+        const arc = new THREE.Mesh(
+          new THREE.RingGeometry(rr - 3.5, rr + 3.5, 48, 1, 0, Math.max(0.02, shown) * TAU),
+          node.arcMat
+        );
+        arc.rotation.x = -Math.PI / 2;
+        arc.rotation.z = Math.PI / 2;
+        arc.position.y = 2;
+        node.group.add(arc);
+        node.arc = arc;
       }
     }
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = tint;
-    ctx.beginPath();
-    ctx.arc(star.x, star.y, star.r * 1.12, 0, TAU);
-    ctx.fill();
-    ctx.globalAlpha = 1;
+  });
+
+  // Asteroids.
+  world.asteroids.forEach((rock, i) => {
+    _e.set(rock.angle, rock.angle * 0.7, rock.angle * 0.3);
+    _q.setFromEuler(_e);
+    _v.set(rock.x, 0, rock.y);
+    _s.set(rock.r, rock.r * 0.78, rock.r * 1.08);
+    R.rocks.setMatrixAt(i, _m4.compose(_v, _q, _s));
+  });
+  R.rocks.instanceMatrix.needsUpdate = true;
+
+  // Pods.
+  world.pods.forEach((pod, i) => {
+    const p = R.pods[i];
+    p.visible = !pod.taken;
+    if (pod.taken) return;
+    p.position.set(pod.x, 4 + Math.sin(t * 1.3 + pod.phase) * 2.2, pod.y);
+    p.rotation.y = Math.sin(t * 0.9 + pod.phase) * 0.4;
+  });
+
+  // Beacon.
+  if (world.beacon) {
+    R.beacon.visible = true;
+    R.beacon.position.set(world.beacon.x, 5 + Math.sin(t * 2 + world.beacon.phase) * 2.5, world.beacon.y);
+    R.beacon.rotation.y = t * 0.8;
+  } else {
+    R.beacon.visible = false;
   }
+
+  // Ship.
+  R.ship.position.set(ship.x, 7, ship.y);
+  R.ship.rotation.set(0, -ship.angle, 0);
+  const angleVel = (ship.angle - R.lastAngle) * 60;
+  R.lastAngle = ship.angle;
+  R.bank += (Math.max(-0.5, Math.min(0.5, -angleVel * 0.35)) - R.bank) * 0.12;
+  R.ship.rotation.x = R.bank;
+  const flame = R.ship.userData.flame;
+  flame.visible = ship.thrusting;
+  if (ship.thrusting) {
+    const flick = 0.85 + hash(Math.floor(t * 47)) * 0.45;
+    flame.scale.set(flick * (ship.boosting ? 1.5 : 1), 1, 1);
+    R.ship.userData.engineLight.intensity = ship.boosting ? 2.4 : 1.5;
+  } else {
+    R.ship.userData.engineLight.intensity = 0.35;
+  }
+  const blink = Math.sin(t * 3.2) > 0;
+  R.ship.userData.navL.material.color.setHex(blink ? 0xff4a3c : 0x571d16);
+  R.ship.userData.navR.material.color.setHex(blink ? 0x51ff9a : 0x14401f);
+
+  // PIP: station off the port wing, bobbing, ring humming, eye on the ship.
+  const orbit = ship.angle + 2.45 + Math.sin(t * 0.7) * 0.22;
+  const pipX = ship.x + Math.cos(orbit) * 42;
+  const pipZ = ship.y + Math.sin(orbit) * 42;
+  const pipY = 15 + Math.sin(t * 2.2) * 3.2;
+  R.pip.position.set(pipX, pipY, pipZ);
+  R.pip.lookAt(ship.x + ship.vx * 0.22, 8, ship.y + ship.vy * 0.22);
+  R.pip.userData.ring.rotation.z = t * 1.8;
+  R.pip.userData.ring.rotation.x = Math.PI / 2.4 + Math.sin(t * 1.3) * 0.3;
+  R.pip.userData.tipMat.color.setHex(Math.sin(t * 5) > 0.4 ? 0xffb454 : 0x6b4a1c);
+
+  // Trails.
+  R.trailClock += 1;
+  if (ship.thrusting && R.trailClock % 2 === 0) {
+    pushTrail(R.shipTrail,
+      ship.x - Math.cos(ship.angle) * 20, 5, ship.y - Math.sin(ship.angle) * 20);
+  }
+  if (R.trailClock % 3 === 0) pushTrail(R.pipTrail, pipX, pipY - 2, pipZ);
+
+  // Nav mark: a pillar of light where the player clicked.
+  if (world.nav) {
+    if (!R.navMark) {
+      R.navMark = new THREE.Group();
+      const pin = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.2, 1.2, 60, 8),
+        new THREE.MeshBasicMaterial({ color: 0x7fd8ff, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })
+      );
+      pin.position.y = 30;
+      R.navMark.add(pin);
+      R.navMark.add(makeGlowSprite([127, 216, 255], 44, 0.6));
+      R.scene.add(R.navMark);
+    }
+    R.navMark.visible = true;
+    R.navMark.position.set(world.nav.x, 0, world.nav.y);
+  } else if (R.navMark) {
+    R.navMark.visible = false;
+  }
+
+  // Veil backdrop planet (title / end screens), dressed per screen.
+  const veilKind = screen === SCREEN_TITLE ? 'giant' : screen === SCREEN_OVER
+    ? (world.status === 'won' ? 'ocean' : 'ember') : null;
+  R.veilPlanet.visible = veilKind !== null;
+  if (veilKind && R.veilKind !== veilKind) {
+    R.veilKind = veilKind;
+    R.veilSphere.material.map = planetTexture(veilKind, 71);
+    R.veilRing.visible = veilKind === 'giant';
+    if (veilKind === 'ember') {
+      R.veilSphere.material.emissive = new THREE.Color(0xb33c08);
+      R.veilSphere.material.emissiveMap = R.veilSphere.material.map;
+      R.veilSphere.material.emissiveIntensity = 1.0;
+    } else {
+      R.veilSphere.material.emissive = new THREE.Color(0x000000);
+      R.veilSphere.material.emissiveMap = null;
+    }
+    R.veilSphere.material.needsUpdate = true;
+  }
+  if (veilKind) R.veilSphere.rotation.y = t * 0.02;
 }
+
+/* ------------------------------------------------------------------ */
+/* 2D overlay: vignette, storm static, HUD, veils                      */
+/* ------------------------------------------------------------------ */
 
 function drawVignette(ctx) {
   const g = ctx.createRadialGradient(
     VIEW.width / 2, VIEW.height / 2, VIEW.height * 0.42,
     VIEW.width / 2, VIEW.height / 2, VIEW.height * 0.98
   );
-  g.addColorStop(0, 'rgba(2, 3, 9, 0)');
-  g.addColorStop(1, 'rgba(2, 3, 9, 0.40)');
+  g.addColorStop(0, 'rgba(2, 8, 6, 0)');
+  g.addColorStop(1, 'rgba(2, 8, 6, 0.42)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
 }
 
-/* ------------------------------------------------------------------ */
-/* Far sky (screen space): a parallax star dusting and the parent sun  */
-/* ------------------------------------------------------------------ */
-
-function wrapPos(v, m) {
-  return ((v % m) + m) % m;
-}
-
-/**
- * A sparse layer of far stars sliding on a slight parallax against the
- * camera, plus the sector's parent star — a bright sun with a flare in the
- * upper sky. Painted in screen space over the world, under the HUD, so no
- * frame of open space is ever bare black.
- */
-function drawFarSky(ctx, cam, time) {
-  for (let i = 0; i < 170; i += 1) {
-    const depth = 0.3 + hash(i * 1.71) * 0.7;
-    const sx = wrapPos(hash(i * 12.9) * VIEW.width - cam.x * 0.03 * depth, VIEW.width);
-    const sy = wrapPos(hash(i * 78.2) * VIEW.height - cam.y * 0.03 * depth, VIEW.height);
-    const tw = 0.55 + 0.45 * Math.sin(time * (0.7 + depth) + i * 1.31);
-    ctx.globalAlpha = (0.22 + 0.5 * depth) * tw;
-    ctx.fillStyle = STAR_TINTS[i % STAR_TINTS.length];
-    ctx.beginPath();
-    ctx.arc(sx, sy, 0.7 + depth * 0.95, 0, TAU);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-
-  // The parent sun: halo, core and flare spikes, drifting a breath slower
-  // than the world so it reads as very far away.
-  const sunX = 470 - cam.x * 0.012;
-  const sunY = 26 - cam.y * 0.012;
+function drawStormStatic(ctx, world) {
   ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  const halo = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, 215);
-  halo.addColorStop(0, 'rgba(255, 226, 168, 0.34)');
-  halo.addColorStop(0.35, 'rgba(255, 196, 110, 0.13)');
-  halo.addColorStop(1, 'rgba(255, 180, 90, 0)');
-  ctx.fillStyle = halo;
-  ctx.fillRect(sunX - 215, sunY - 215, 430, 430);
-  // An anamorphic streak through the core.
-  const streak = ctx.createLinearGradient(sunX - 190, 0, sunX + 190, 0);
-  streak.addColorStop(0, 'rgba(160, 210, 255, 0)');
-  streak.addColorStop(0.5, 'rgba(190, 225, 255, 0.20)');
-  streak.addColorStop(1, 'rgba(160, 210, 255, 0)');
-  ctx.fillStyle = streak;
-  ctx.fillRect(sunX - 190, sunY - 2.5, 380, 5);
-  ctx.restore();
-  // Flare spikes and the hot core.
-  ctx.strokeStyle = 'rgba(255, 240, 205, 0.5)';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(sunX - 44, sunY);
-  ctx.lineTo(sunX + 44, sunY);
-  ctx.moveTo(sunX, sunY - 44);
-  ctx.lineTo(sunX, sunY + 44);
-  ctx.stroke();
-  const core = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, 17);
-  core.addColorStop(0, 'rgba(255, 255, 248, 0.98)');
-  core.addColorStop(0.55, 'rgba(255, 232, 175, 0.85)');
-  core.addColorStop(1, 'rgba(255, 200, 110, 0)');
-  ctx.fillStyle = core;
-  ctx.beginPath();
-  ctx.arc(sunX, sunY, 17, 0, TAU);
-  ctx.fill();
-}
-
-/* ------------------------------------------------------------------ */
-/* The survey-route debris belt: decoration only, never simulated     */
-/* ------------------------------------------------------------------ */
-
-// Legs of the classic survey routes (sector fractions): out to the ringed
-// giant, on to the forge world and the ice moon, back to the derelict and
-// the comet, or up to the ocean world. Belt rocks are strewn along every
-// leg, so the frames a survey actually flies are never empty of stone.
-const BELT_LEGS = [
-  [[0.45, 0.38], [0.55, 0.52]], // start -> Ostro, the giant
-  [[0.55, 0.52], [0.68, 0.86]], // Ostro -> Anvil Prime
-  [[0.68, 0.86], [0.86, 0.62]], // Anvil Prime -> Mirra
-  [[0.55, 0.52], [0.30, 0.72]], // Ostro -> Kestrel Hulk
-  [[0.30, 0.72], [0.10, 0.55]], // Kestrel Hulk -> the Pale Comet
-  [[0.55, 0.52], [0.78, 0.16]]  // Ostro -> Thaleia
-];
-
-function drawBelt(ctx) {
-  let placed = 0;
-  for (const [[afx, afy], [bfx, bfy]] of BELT_LEGS) {
-    const ax = afx * SECTOR.width;
-    const ay = afy * SECTOR.height;
-    const dx = (bfx - afx) * SECTOR.width;
-    const dy = (bfy - afy) * SECTOR.height;
-    const len = Math.hypot(dx, dy);
-    const nx = -dy / len;
-    const ny = dx / len;
-    for (let i = 0; i < 52; i += 1) {
-      placed += 1;
-      const t = hash(placed * 3.17);
-      const off = (hash(placed * 7.71) - 0.5) * 300;
-      const x = ax + dx * t + nx * off;
-      const y = ay + dy * t + ny * off;
-      const r = 2.5 + hash(placed * 5.33) * 7.5;
-      const rot = hash(placed * 9.13) * TAU;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(rot);
-      const g = ctx.createRadialGradient(-r * 0.4, -r * 0.4, r * 0.2, 0, 0, r * 1.3);
-      g.addColorStop(0, 'rgba(168, 152, 128, 0.95)');
-      g.addColorStop(0.6, 'rgba(110, 98, 84, 0.9)');
-      g.addColorStop(1, 'rgba(56, 48, 40, 0.85)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      for (let k = 0; k < 7; k += 1) {
-        const a = (k / 7) * TAU;
-        const rr = r * (0.72 + hash(placed * 13.7 + k * 3.1) * 0.46);
-        if (k === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
-        else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-  // Fine dust motes along the same legs, for depth.
-  ctx.fillStyle = 'rgba(200, 185, 160, 0.5)';
-  for (let i = 0; i < 300; i += 1) {
-    const [[afx, afy], [bfx, bfy]] = BELT_LEGS[Math.floor(hash(i * 1.93) * BELT_LEGS.length)];
-    const t = hash(i * 4.37);
-    const ax = afx * SECTOR.width;
-    const ay = afy * SECTOR.height;
-    const dx = (bfx - afx) * SECTOR.width;
-    const dy = (bfy - afy) * SECTOR.height;
-    const len = Math.hypot(dx, dy);
-    const off = (hash(i * 8.51) - 0.5) * 380;
-    const x = ax + dx * t + (-dy / len) * off;
-    const y = ay + dy * t + (dx / len) * off;
-    ctx.beginPath();
-    ctx.arc(x, y, 0.8 + hash(i * 6.19) * 1.1, 0, TAU);
-    ctx.fill();
-  }
-}
-
-/* ------------------------------------------------------------------ */
-/* Small props: fuel pods and asteroids                                */
-/* ------------------------------------------------------------------ */
-
-function drawPod(ctx, pod, time) {
-  ctx.save();
-  ctx.translate(pod.x, pod.y);
-  const pulse = 0.5 + 0.5 * Math.sin(time * 2.6 + pod.phase);
-  const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, 30 + pulse * 8);
-  halo.addColorStop(0, `rgba(255, 180, 84, ${0.30 + pulse * 0.18})`);
-  halo.addColorStop(1, 'rgba(255, 180, 84, 0)');
-  ctx.fillStyle = halo;
-  ctx.fillRect(-40, -40, 80, 80);
-
-  ctx.rotate(Math.sin(time * 1.3 + pod.phase) * 0.3);
-  const body = ctx.createLinearGradient(-8, 0, 8, 0);
-  body.addColorStop(0, '#8a5a24');
-  body.addColorStop(0.35, '#ffc26b');
-  body.addColorStop(0.6, '#ffb454');
-  body.addColorStop(1, '#7c4c1c');
-  ctx.fillStyle = body;
-  ctx.beginPath();
-  ctx.roundRect(-8, -12, 16, 24, 5);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(20, 12, 4, 0.55)';
+  ctx.strokeStyle = 'rgba(255, 190, 92, 0.20)';
   ctx.lineWidth = 1;
-  ctx.stroke();
-  // Dark band and a glowing gauge window.
-  ctx.fillStyle = '#14100a';
-  ctx.fillRect(-8, -3.5, 16, 3);
-  ctx.fillStyle = `rgba(160, 255, 190, ${0.55 + pulse * 0.45})`;
-  ctx.beginPath();
-  ctx.roundRect(-4.5, 2.5, 9, 5, 2);
-  ctx.fill();
-  // Blinking cap light.
-  ctx.fillStyle = pulse > 0.5 ? '#fff3d6' : 'rgba(255, 200, 120, 0.35)';
-  ctx.beginPath();
-  ctx.arc(0, -12, 2.2, 0, TAU);
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawAsteroid(ctx, rock) {
-  ctx.save();
-  ctx.translate(rock.x, rock.y);
-  ctx.rotate(rock.angle);
-  const grad = ctx.createRadialGradient(-rock.r * 0.4, -rock.r * 0.4, rock.r * 0.2, 0, 0, rock.r * 1.25);
-  grad.addColorStop(0, '#9a8b78');
-  grad.addColorStop(0.55, '#6d6257');
-  grad.addColorStop(1, '#38312a');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  for (let i = 0; i < rock.jag.length; i += 1) {
-    const a = (i / rock.jag.length) * TAU;
-    const rr = rock.r * rock.jag[i];
-    if (i === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
-    else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
-  }
-  ctx.closePath();
-  ctx.fill();
-  // Craters, placed by the rock's own jag so they never wander.
-  ctx.fillStyle = 'rgba(30, 25, 20, 0.45)';
-  for (let i = 0; i < 3; i += 1) {
-    const a = hash(rock.jag[i] * 91 + i * 7) * TAU;
-    const d = rock.r * 0.42;
+  const n = 26;
+  const tick = Math.floor(world.time * 9);
+  for (let i = 0; i < n; i += 1) {
+    const x = hash(i * 13.7 + tick * 3.1) * VIEW.width;
+    const y = hash(i * 7.9 + tick) * VIEW.height;
+    const len = 20 + hash(i * 3.3 + tick) * 70;
     ctx.beginPath();
-    ctx.arc(Math.cos(a) * d, Math.sin(a) * d, rock.r * (0.14 + hash(rock.jag[i] * 57) * 0.1), 0, TAU);
-    ctx.fill();
-  }
-  // Lit rim on the upper-left edge.
-  ctx.strokeStyle = 'rgba(230, 220, 200, 0.28)';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  for (let i = 0; i < rock.jag.length; i += 1) {
-    const a = (i / rock.jag.length) * TAU;
-    if (a < Math.PI * 0.55 || a > Math.PI * 1.35) continue;
-    const rr = rock.r * rock.jag[i];
-    if (i === 0 || a - TAU / rock.jag.length < Math.PI * 0.55) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
-    else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
-  }
-  ctx.stroke();
-  ctx.restore();
-}
-
-/* ------------------------------------------------------------------ */
-/* The seven bodies                                                    */
-/* ------------------------------------------------------------------ */
-
-// Per-kind atmosphere colour and the lit-side rim colour.
-const BODY_GLOW = {
-  giant: 'rgba(255, 176, 92, ',
-  ocean: 'rgba(96, 190, 255, ',
-  ember: 'rgba(255, 110, 50, ',
-  ice: 'rgba(180, 225, 255, ',
-  forge: 'rgba(255, 150, 70, ',
-  comet: 'rgba(190, 230, 255, ',
-  station: 'rgba(160, 190, 230, '
-};
-
-function atmosphere(ctx, body, r) {
-  const g = ctx.createRadialGradient(0, 0, r * 0.92, 0, 0, r * 1.55);
-  g.addColorStop(0, BODY_GLOW[body.kind] + '0.30)');
-  g.addColorStop(0.55, BODY_GLOW[body.kind] + '0.10)');
-  g.addColorStop(1, BODY_GLOW[body.kind] + '0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(-r * 1.6, -r * 1.6, r * 3.2, r * 3.2);
-}
-
-function terminator(ctx, r) {
-  // Soft night side falling away to the lower right.
-  const g = ctx.createRadialGradient(-r * 0.45, -r * 0.45, r * 0.35, r * 0.25, r * 0.3, r * 1.75);
-  g.addColorStop(0, 'rgba(2, 4, 12, 0)');
-  g.addColorStop(0.62, 'rgba(2, 4, 12, 0)');
-  g.addColorStop(1, 'rgba(2, 4, 12, 0.58)');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, TAU);
-  ctx.fill();
-  // Rim light on the lit limb.
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.20)';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.arc(0, 0, r - 0.8, Math.PI * 0.72, Math.PI * 1.42);
-  ctx.stroke();
-}
-
-function disc(ctx, r, stops) {
-  const g = ctx.createRadialGradient(-r * 0.38, -r * 0.38, r * 0.15, 0, 0, r * 1.05);
-  for (const [at, colour] of stops) g.addColorStop(at, colour);
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, TAU);
-  ctx.fill();
-}
-
-function paintGiant(ctx, body, r, time) {
-  // Ring, back half — in front half is repainted after the disc.
-  const ring = (front) => {
-    ctx.save();
-    ctx.rotate(-0.32);
-    const passes = [
-      [r * 0.30, front ? 'rgba(226, 192, 138, 0.50)' : 'rgba(226, 192, 138, 0.30)'],
-      [r * 0.17, front ? 'rgba(248, 224, 178, 0.65)' : 'rgba(248, 224, 178, 0.38)'],
-      [r * 0.07, front ? 'rgba(190, 148, 96, 0.55)' : 'rgba(190, 148, 96, 0.30)']
-    ];
-    for (const [w, colour] of passes) {
-      ctx.strokeStyle = colour;
-      ctx.lineWidth = w;
-      ctx.beginPath();
-      if (front) ctx.ellipse(0, 0, r * 1.58, r * 0.44, 0, Math.PI * 0.06, Math.PI * 0.94);
-      else ctx.ellipse(0, 0, r * 1.58, r * 0.44, 0, 0, TAU);
-      ctx.stroke();
-    }
-    ctx.restore();
-  };
-  ring(false);
-  const bands = ['#d99a52', '#f0cd96', '#b57a3e', '#ecca9e', '#c98d4e', '#e2b478', '#a96f38', '#efd3a0'];
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, TAU);
-  ctx.clip();
-  const base = ctx.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.2, 0, 0, r * 1.1);
-  base.addColorStop(0, '#f4d9a8');
-  base.addColorStop(1, '#9c652f');
-  ctx.fillStyle = base;
-  ctx.fillRect(-r, -r, 2 * r, 2 * r);
-  bands.forEach((tone, i) => {
-    const bandY = -r + (i * 2 * r) / bands.length;
-    const h = (2 * r) / bands.length;
-    ctx.fillStyle = tone;
-    ctx.globalAlpha = 0.55;
-    ctx.beginPath();
-    ctx.moveTo(-r, bandY);
-    for (let x = -r; x <= r; x += r / 6) {
-      ctx.lineTo(x, bandY + Math.sin(x * 0.02 + time * 0.25 + i * 1.9) * 2.6);
-    }
-    ctx.lineTo(r, bandY + h + 3);
-    ctx.lineTo(-r, bandY + h + 3);
-    ctx.closePath();
-    ctx.fill();
-    ctx.globalAlpha = 1;
-  });
-  // The great storm spot.
-  const spot = ctx.createRadialGradient(r * 0.28, r * 0.2, 2, r * 0.28, r * 0.2, r * 0.26);
-  spot.addColorStop(0, 'rgba(255, 214, 160, 0.85)');
-  spot.addColorStop(0.6, 'rgba(214, 110, 52, 0.55)');
-  spot.addColorStop(1, 'rgba(214, 110, 52, 0)');
-  ctx.fillStyle = spot;
-  ctx.beginPath();
-  ctx.ellipse(r * 0.28, r * 0.2, r * 0.27, r * 0.14, 0, 0, TAU);
-  ctx.fill();
-  ctx.restore();
-  terminator(ctx, r);
-  ring(true);
-}
-
-function paintOcean(ctx, body, r, time) {
-  disc(ctx, r, [[0, '#8fdcff'], [0.45, '#2f8fe0'], [0.8, '#14579f'], [1, '#0a3568']]);
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, TAU);
-  ctx.clip();
-  // Shallow seas glowing through the blue.
-  ctx.fillStyle = 'rgba(120, 230, 220, 0.20)';
-  for (const [cx, cy, cr] of [[-0.25, 0.3, 0.34], [0.4, -0.05, 0.26], [0.05, -0.5, 0.2]]) {
-    ctx.beginPath();
-    ctx.ellipse(cx * r, cy * r, cr * r, cr * r * 0.62, 0.4, 0, TAU);
-    ctx.fill();
-  }
-  // Cloud swirls drifting slowly over the face.
-  for (let i = 0; i < 5; i += 1) {
-    const cx = Math.sin(time * 0.11 + i * 2.3) * r * 0.34;
-    const cy = -r * 0.52 + i * r * 0.27;
-    ctx.strokeStyle = `rgba(255, 255, 255, ${0.16 + 0.1 * Math.sin(i * 3.1)})`;
-    ctx.lineWidth = r * 0.075;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * (0.2 + (i % 3) * 0.07), 0.5 + i, 2.2 + i * 0.7);
-    ctx.stroke();
-  }
-  ctx.lineCap = 'butt';
-  // Specular shine, upper left.
-  const spec = ctx.createRadialGradient(-r * 0.42, -r * 0.46, 2, -r * 0.42, -r * 0.46, r * 0.62);
-  spec.addColorStop(0, 'rgba(255, 255, 255, 0.34)');
-  spec.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = spec;
-  ctx.fillRect(-r, -r, 2 * r, 2 * r);
-  ctx.restore();
-  terminator(ctx, r);
-}
-
-function paintEmber(ctx, body, r, time) {
-  disc(ctx, r, [[0, '#6b4436'], [0.5, '#3c2320'], [1, '#150c10']]);
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, TAU);
-  ctx.clip();
-  // Cooling plates of darker basalt.
-  ctx.fillStyle = 'rgba(12, 7, 9, 0.5)';
-  for (const [cx, cy, cr] of [[-0.35, -0.3, 0.3], [0.3, 0.42, 0.36], [0.45, -0.35, 0.22]]) {
-    ctx.beginPath();
-    ctx.ellipse(cx * r, cy * r, cr * r, cr * r * 0.7, 0.8, 0, TAU);
-    ctx.fill();
-  }
-  // Lava seams: a wide hot glow, then a bright core line.
-  const seams = [
-    [-0.62, -0.2, -0.1, 0.08, 0.42, 0.02], [0.08, -0.62, 0.3, -0.12, 0.56, 0.3],
-    [-0.42, 0.52, 0.04, 0.4, 0.52, 0.62], [-0.15, -0.55, -0.3, -0.05, -0.58, 0.3]
-  ];
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  for (const pass of [[5.2, 'rgba(255, 90, 31, 0.5)'], [2.2, '#ff8a3c'], [1, '#ffd9a0']]) {
-    ctx.strokeStyle = pass[1];
-    ctx.lineWidth = pass[0];
-    ctx.shadowColor = '#ff5a1f';
-    ctx.shadowBlur = pass[0] === 5.2 ? 12 : 6;
-    for (const s of seams) {
-      ctx.beginPath();
-      ctx.moveTo(s[0] * r, s[1] * r);
-      ctx.lineTo(s[2] * r, s[3] * r);
-      ctx.lineTo(s[4] * r, s[5] * r);
-      ctx.stroke();
-    }
-  }
-  ctx.shadowBlur = 0;
-  // Ember pools breathing with the heat.
-  for (let i = 0; i < 4; i += 1) {
-    const a = body.phase + i * 1.9;
-    const px = Math.cos(a) * r * 0.5;
-    const py = Math.sin(a) * r * 0.5;
-    const glow = 0.5 + 0.5 * Math.sin(time * 1.8 + i * 2.2);
-    const g = ctx.createRadialGradient(px, py, 0, px, py, r * 0.2);
-    g.addColorStop(0, `rgba(255, 170, 70, ${0.5 + glow * 0.4})`);
-    g.addColorStop(1, 'rgba(255, 110, 40, 0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(px - r * 0.2, py - r * 0.2, r * 0.4, r * 0.4);
-  }
-  ctx.restore();
-  terminator(ctx, r);
-}
-
-function paintIce(ctx, body, r, time) {
-  disc(ctx, r, [[0, '#ffffff'], [0.5, '#cfe8f5'], [0.85, '#84a9c4'], [1, '#5d82a0']]);
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, TAU);
-  ctx.clip();
-  // Craters with a lit rim.
-  for (const [cx, cy, cr] of [[-0.3, 0.12, 0.17], [0.36, -0.26, 0.12], [0.08, 0.46, 0.1], [-0.5, -0.35, 0.09]]) {
-    ctx.fillStyle = 'rgba(96, 132, 162, 0.5)';
-    ctx.beginPath();
-    ctx.arc(cx * r, cy * r, cr * r, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.arc(cx * r, cy * r, cr * r, Math.PI * 0.8, Math.PI * 1.5);
-    ctx.stroke();
-  }
-  // Fracture lines in pale cyan.
-  ctx.strokeStyle = 'rgba(140, 200, 235, 0.5)';
-  ctx.lineWidth = 1.2;
-  for (const s of [[-0.7, 0.2, -0.2, 0.05, 0.3, 0.2], [0.1, -0.7, 0.25, -0.2, 0.15, 0.35], [-0.45, -0.5, -0.1, -0.15, -0.35, 0.3]]) {
-    ctx.beginPath();
-    ctx.moveTo(s[0] * r, s[1] * r);
-    ctx.lineTo(s[2] * r, s[3] * r);
-    ctx.lineTo(s[4] * r, s[5] * r);
-    ctx.stroke();
-  }
-  // Glints that catch the light as the world turns.
-  for (let i = 0; i < 6; i += 1) {
-    const gx = (hash(body.phase * 31 + i * 7) - 0.5) * 1.4 * r;
-    const gy = (hash(body.phase * 47 + i * 11) - 0.5) * 1.4 * r;
-    const tw = 0.4 + 0.6 * Math.abs(Math.sin(time * 1.4 + i * 1.7 + body.phase));
-    ctx.strokeStyle = `rgba(255, 255, 255, ${0.75 * tw})`;
-    ctx.lineWidth = 1.2;
-    const s = 4 + tw * 4;
-    ctx.beginPath();
-    ctx.moveTo(gx - s, gy);
-    ctx.lineTo(gx + s, gy);
-    ctx.moveTo(gx, gy - s);
-    ctx.lineTo(gx, gy + s);
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + len, y + len * 0.24);
     ctx.stroke();
   }
   ctx.restore();
-  terminator(ctx, r);
 }
-
-function paintForge(ctx, body, r, time) {
-  disc(ctx, r, [[0, '#a89a86'], [0.5, '#6e6355'], [1, '#2e2a24']]);
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, TAU);
-  ctx.clip();
-  // Iron-dark patches and strata.
-  ctx.fillStyle = 'rgba(24, 20, 16, 0.45)';
-  for (const [cx, cy, cr] of [[-0.3, -0.35, 0.3], [0.42, 0.3, 0.26], [-0.1, 0.5, 0.2]]) {
-    ctx.beginPath();
-    ctx.ellipse(cx * r, cy * r, cr * r, cr * r * 0.66, 0.5, 0, TAU);
-    ctx.fill();
-  }
-  ctx.strokeStyle = 'rgba(210, 195, 170, 0.16)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 3; i += 1) {
-    ctx.beginPath();
-    ctx.arc(0, r * 1.15, r * (0.75 + i * 0.22), Math.PI * 1.15, Math.PI * 1.85);
-    ctx.stroke();
-  }
-  // Forge vents breathing orange light.
-  for (let i = 0; i < 5; i += 1) {
-    const a = body.phase + i * 1.35;
-    const px = Math.cos(a) * r * 0.55;
-    const py = Math.sin(a) * r * 0.55;
-    const glow = 0.55 + 0.45 * Math.sin(time * 2.1 + i * 2.6);
-    const g = ctx.createRadialGradient(px, py, 0, px, py, r * 0.17);
-    g.addColorStop(0, `rgba(255, 196, 92, ${0.65 + glow * 0.35})`);
-    g.addColorStop(0.5, `rgba(255, 130, 40, ${0.4 * glow})`);
-    g.addColorStop(1, 'rgba(255, 110, 40, 0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(px - r * 0.17, py - r * 0.17, r * 0.34, r * 0.34);
-    ctx.fillStyle = '#ffe9bb';
-    ctx.beginPath();
-    ctx.arc(px, py, r * 0.028, 0, TAU);
-    ctx.fill();
-  }
-  ctx.restore();
-  terminator(ctx, r);
-}
-
-function paintComet(ctx, body, r, time) {
-  // Two layered tails: a wide dust fan and a narrow bright streamer.
-  const flick = 1 + Math.sin(time * 2.3 + body.phase) * 0.05;
-  const fan = ctx.createLinearGradient(0, 0, -r * 5.2 * flick, -r * 1.6);
-  fan.addColorStop(0, 'rgba(190, 230, 255, 0)');
-  fan.addColorStop(1, 'rgba(190, 230, 255, 0.34)');
-  ctx.fillStyle = fan;
-  ctx.beginPath();
-  ctx.moveTo(0, -r * 0.8);
-  ctx.lineTo(-r * 5.2 * flick, -r * 2.1);
-  ctx.lineTo(-r * 5.2 * flick, r * 0.8);
-  ctx.lineTo(0, r * 0.8);
-  ctx.closePath();
-  ctx.fill();
-  const jet = ctx.createLinearGradient(0, 0, -r * 4.2 * flick, -r * 1.1);
-  jet.addColorStop(0, 'rgba(225, 245, 255, 0)');
-  jet.addColorStop(1, 'rgba(225, 245, 255, 0.55)');
-  ctx.fillStyle = jet;
-  ctx.beginPath();
-  ctx.moveTo(0, -r * 0.34);
-  ctx.lineTo(-r * 4.2 * flick, -r * 1.35);
-  ctx.lineTo(-r * 4.2 * flick, -r * 0.5);
-  ctx.lineTo(0, r * 0.34);
-  ctx.closePath();
-  ctx.fill();
-  // Shed glass sparkling along the tail.
-  for (let i = 0; i < 9; i += 1) {
-    const t = fract(hash(body.phase * 13 + i * 3.3) + time * 0.03);
-    const px = -t * r * 4.4;
-    const py = -t * r * 1.05 + Math.sin(i * 4.1) * r * 0.3;
-    ctx.fillStyle = `rgba(220, 242, 255, ${0.65 * (1 - t)})`;
-    ctx.beginPath();
-    ctx.arc(px, py, 1.6, 0, TAU);
-    ctx.fill();
-  }
-  // Coma glow, then the icy head.
-  const coma = ctx.createRadialGradient(0, 0, r * 0.4, 0, 0, r * 2.1);
-  coma.addColorStop(0, 'rgba(200, 235, 255, 0.4)');
-  coma.addColorStop(1, 'rgba(200, 235, 255, 0)');
-  ctx.fillStyle = coma;
-  ctx.fillRect(-r * 2.1, -r * 2.1, r * 4.2, r * 4.2);
-  disc(ctx, r, [[0, '#ffffff'], [0.55, '#cfe6f2'], [1, '#7ea6bf']]);
-  ctx.fillStyle = 'rgba(110, 150, 175, 0.5)';
-  for (const [cx, cy, cr] of [[-0.25, 0.2, 0.14], [0.3, -0.15, 0.1]]) {
-    ctx.beginPath();
-    ctx.arc(cx * r, cy * r, cr * r, 0, TAU);
-    ctx.fill();
-  }
-}
-
-function paintStation(ctx, body, r, time) {
-  ctx.save();
-  ctx.rotate(body.phase + time * 0.05);
-  // Solar wings: gradient panels with a grid of cells.
-  for (const side of [-1, 1]) {
-    const px = side * r * 1.06;
-    const panel = ctx.createLinearGradient(px - r * 0.26, 0, px + r * 0.26, 0);
-    panel.addColorStop(0, '#2c5f9e');
-    panel.addColorStop(0.5, '#7db4ea');
-    panel.addColorStop(1, '#274f83');
-    ctx.fillStyle = panel;
-    ctx.fillRect(px - r * 0.26, -r * 0.34, r * 0.52, r * 0.68);
-    ctx.strokeStyle = 'rgba(10, 20, 40, 0.6)';
-    ctx.lineWidth = 1;
-    for (let gx = 1; gx < 4; gx += 1) {
-      ctx.beginPath();
-      ctx.moveTo(px - r * 0.26 + gx * r * 0.13, -r * 0.34);
-      ctx.lineTo(px - r * 0.26 + gx * r * 0.13, r * 0.34);
-      ctx.stroke();
-    }
-    for (let gy = 1; gy < 3; gy += 1) {
-      ctx.beginPath();
-      ctx.moveTo(px - r * 0.26, -r * 0.34 + gy * r * 0.23);
-      ctx.lineTo(px + r * 0.26, -r * 0.34 + gy * r * 0.23);
-      ctx.stroke();
-    }
-  }
-  // Truss arms and the cross spar.
-  const metal = ctx.createLinearGradient(0, -r, 0, r);
-  metal.addColorStop(0, '#c3cedd');
-  metal.addColorStop(0.5, '#8b99ae');
-  metal.addColorStop(1, '#525f70');
-  ctx.fillStyle = metal;
-  ctx.fillRect(-r, -r * 0.13, 2 * r, r * 0.26);
-  ctx.fillRect(-r * 0.13, -r, r * 0.26, 2 * r);
-  // Hub with a lit ring and a breathing beacon.
-  const hub = ctx.createRadialGradient(-r * 0.1, -r * 0.1, 2, 0, 0, r * 0.38);
-  hub.addColorStop(0, '#d7e0ec');
-  hub.addColorStop(1, '#5d6a7d');
-  ctx.fillStyle = hub;
-  ctx.beginPath();
-  ctx.arc(0, 0, r * 0.36, 0, TAU);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(220, 232, 248, 0.5)';
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
-  const beacon = 0.5 + 0.5 * Math.sin(time * 3.2 + body.phase);
-  ctx.fillStyle = `rgba(255, 190, 90, ${0.45 + beacon * 0.55})`;
-  ctx.shadowColor = '#ffb454';
-  ctx.shadowBlur = 6 + beacon * 8;
-  ctx.beginPath();
-  ctx.arc(0, 0, r * 0.1, 0, TAU);
-  ctx.fill();
-  ctx.shadowBlur = 0;
-  // Window lights along the spar.
-  ctx.fillStyle = 'rgba(190, 225, 255, 0.85)';
-  for (const wx of [-0.7, -0.45, 0.45, 0.7]) {
-    ctx.fillRect(wx * r - 1.6, -1.6, 3.2, 3.2);
-  }
-  ctx.restore();
-}
-
-const PAINTERS = {
-  giant: paintGiant, ocean: paintOcean, ember: paintEmber, ice: paintIce,
-  forge: paintForge, comet: paintComet, station: paintStation
-};
-
-function drawBody(ctx, body, time) {
-  const { x, y, radius: r } = body;
-  ctx.save();
-  ctx.translate(x, y);
-  atmosphere(ctx, body, r);
-  if (body.kind === 'station') {
-    paintStation(ctx, body, r, time);
-  } else {
-    PAINTERS[body.kind](ctx, body, r, time);
-  }
-  ctx.restore();
-
-  // The chart ring: a slow-rotating dashed orbit, green once charted.
-  ctx.save();
-  ctx.translate(x, y);
-  const ringR = r + SCAN.range * 0.45;
-  ctx.strokeStyle = body.charted ? 'rgba(123, 227, 168, 0.75)' : 'rgba(255, 180, 84, 0.5)';
-  ctx.lineWidth = 1.6;
-  ctx.setLineDash(body.charted ? [] : [7, 9]);
-  ctx.lineDashOffset = -time * 14;
-  ctx.beginPath();
-  ctx.arc(0, 0, ringR, 0, TAU);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  if (body.charted) {
-    // A small sealed badge at the ring's top-right.
-    const bx = Math.cos(-0.7) * ringR;
-    const by = Math.sin(-0.7) * ringR;
-    ctx.fillStyle = '#123324';
-    ctx.strokeStyle = PALETTE.good;
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.arc(bx, by, 8.5, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = PALETTE.good;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(bx - 4, by + 0.5);
-    ctx.lineTo(bx - 1.2, by + 3.6);
-    ctx.lineTo(bx + 4.4, by - 3.4);
-    ctx.stroke();
-  }
-  if (!body.charted && body.scan > 0) {
-    // Scan in progress: a glowing progress arc, a pulse ring, converging sparks.
-    ctx.strokeStyle = PALETTE.accent;
-    ctx.lineWidth = 5;
-    ctx.shadowColor = '#ffb454';
-    ctx.shadowBlur = 10;
-    ctx.beginPath();
-    ctx.arc(0, 0, r + 12, -Math.PI / 2, -Math.PI / 2 + body.scan * TAU);
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-    const pulse = fract(time * 0.55);
-    ctx.strokeStyle = `rgba(127, 212, 255, ${0.5 * (1 - pulse)})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, r + 14 + pulse * (ringR - r - 14), 0, TAU);
-    ctx.stroke();
-    for (let i = 0; i < 12; i += 1) {
-      const a = i / 12 * TAU + time * 1.6;
-      const rr = ringR - fract(time * 0.8 + i * 0.173) * (ringR - r - 16);
-      ctx.fillStyle = 'rgba(160, 225, 255, 0.8)';
-      ctx.beginPath();
-      ctx.arc(Math.cos(a) * rr, Math.sin(a) * rr, 2, 0, TAU);
-      ctx.fill();
-    }
-  }
-  ctx.restore();
-
-  // Name plate: a small dark pill with a status dot.
-  ctx.font = '600 14px ' + FONT;
-  const label = body.charted ? `${body.name} — CHARTED` : body.name;
-  const tw = ctx.measureText(label).width;
-  const px = x - tw / 2 - 16;
-  const py = y + r + 16;
-  ctx.fillStyle = 'rgba(5, 9, 18, 0.72)';
-  ctx.strokeStyle = 'rgba(140, 180, 255, 0.22)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(px, py, tw + 32, 24, 12);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = body.charted ? PALETTE.good : PALETTE.accent;
-  ctx.beginPath();
-  ctx.arc(px + 11, py + 12, 3.4, 0, TAU);
-  ctx.fill();
-  ctx.fillStyle = body.charted ? PALETTE.good : PALETTE.text;
-  ctx.textAlign = 'left';
-  ctx.fillText(label, px + 19, py + 16.5);
-}
-
-/* ------------------------------------------------------------------ */
-/* The ship, with a fading engine trail and thrust sparks              */
-/* ------------------------------------------------------------------ */
-
-// Frame-to-frame paint state (trail points in world space). Reset whenever
-// the world clock runs backwards, which is how a fresh sector announces itself.
-const fx = { lastTime: -1, trail: [] };
-
-function updateFx(world) {
-  if (world.time < fx.lastTime - 0.001) fx.trail.length = 0;
-  const dt = Math.min(0.06, Math.max(0, world.time - fx.lastTime));
-  fx.lastTime = world.time;
-  const ship = world.ship;
-  if (dt > 0) {
-    fx.trail.push({ x: ship.x - Math.cos(ship.angle) * 13, y: ship.y - Math.sin(ship.angle) * 13, age: 0 });
-    if (fx.trail.length > 90) fx.trail.shift();
-  }
-  for (const p of fx.trail) p.age += dt;
-  while (fx.trail.length && fx.trail[0].age > 0.65) fx.trail.shift();
-}
-
-function drawTrail(ctx) {
-  for (const p of fx.trail) {
-    const k = 1 - p.age / 0.65;
-    ctx.fillStyle = `rgba(120, 200, 255, ${0.20 * k})`;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 1 + 4.5 * k, 0, TAU);
-    ctx.fill();
-  }
-}
-
-function drawShip(ctx, world) {
-  const ship = world.ship;
-  const time = world.time;
-  ctx.save();
-  ctx.translate(ship.x, ship.y);
-  ctx.rotate(ship.angle);
-  // Painted larger than its collision radius: the Vela is the hero of every
-  // frame and should read at a glance, flame and all.
-  ctx.scale(1.3, 1.3);
-
-  if (ship.thrusting) {
-    const flame = ship.boosting ? 34 : 22;
-    const flicker = 1 + Math.sin(time * 43) * 0.16 + Math.sin(time * 29) * 0.08;
-    const len = flame * flicker;
-    // Engine glow halo.
-    const glow = ctx.createRadialGradient(-11, 0, 0, -11, 0, len * 1.15);
-    glow.addColorStop(0, 'rgba(255, 170, 80, 0.40)');
-    glow.addColorStop(1, 'rgba(255, 120, 40, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(-11 - len * 1.15, -len * 1.15, len * 2.3, len * 2.3);
-    // Three nested flame tongues: outer orange, mid gold, white core.
-    const tongues = [
-      [1, 5.6, 'rgba(255, 104, 32, 0.55)'],
-      [0.68, 3.8, 'rgba(255, 178, 64, 0.85)'],
-      [0.4, 2, 'rgba(255, 244, 214, 0.95)']
-    ];
-    for (const [scale, half, colour] of tongues) {
-      ctx.fillStyle = colour;
-      ctx.beginPath();
-      ctx.moveTo(-10, -half);
-      ctx.quadraticCurveTo(-10 - len * scale * 0.6, 0, -10 - len * scale, 0);
-      ctx.quadraticCurveTo(-10 - len * scale * 0.6, 0, -10, half);
-      ctx.closePath();
-      ctx.fill();
-    }
-    // Sparks spat from the nozzle, placed by the clock so any single frame
-    // (a screenshot, say) still shows the drive working.
-    for (let i = 0; i < 9; i += 1) {
-      const age = fract(time * 5.2 + i * 0.381);
-      const sx = -12 - age * (len + 34);
-      const sy = Math.sin(i * 12.9 + Math.floor(time * 5.2 + i * 0.381) * 7) * (2 + age * 6);
-      ctx.fillStyle = `rgba(255, ${Math.round(190 - age * 90)}, 90, ${0.75 * (1 - age)})`;
-      ctx.beginPath();
-      ctx.arc(sx, sy, 2.1 * (1 - age) + 0.5, 0, TAU);
-      ctx.fill();
-    }
-  }
-
-  const flickerHull = world.invulnerable > 0 && Math.floor(time * 12) % 2 === 0;
-  // Wings first, under the fuselage.
-  ctx.fillStyle = flickerHull ? '#7d94b5' : '#8298b8';
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(0, side * 4);
-    ctx.lineTo(-13, side * 15);
-    ctx.lineTo(-15.5, side * 15.5);
-    ctx.lineTo(-14, side * 6);
-    ctx.lineTo(-7, side * 2.5);
-    ctx.closePath();
-    ctx.fill();
-    // Wing accent stripe and a blinking tip light.
-    ctx.fillStyle = PALETTE.accent;
-    ctx.fillRect(-13.5, side * 12.4 - 1, 7, 2);
-    ctx.fillStyle = side < 0 ? '#ff6b5e' : '#7be3a8';
-    ctx.globalAlpha = Math.sin(time * 4.4) > 0 ? 0.95 : 0.3;
-    ctx.beginPath();
-    ctx.arc(-14.5, side * 15, 1.7, 0, TAU);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = flickerHull ? '#7d94b5' : '#8298b8';
-  }
-  // Fuselage with a lit-to-shaded metal gradient.
-  const hullGrad = ctx.createLinearGradient(0, -8, 0, 8);
-  hullGrad.addColorStop(0, flickerHull ? '#a9bedd' : '#f7fafd');
-  hullGrad.addColorStop(0.5, flickerHull ? '#8fa8c8' : '#c9d6e8');
-  hullGrad.addColorStop(1, flickerHull ? '#5f7699' : '#7186a3');
-  ctx.fillStyle = hullGrad;
-  ctx.beginPath();
-  ctx.moveTo(19, 0);
-  ctx.quadraticCurveTo(10, -5.4, -4, -5.8);
-  ctx.lineTo(-11, -4.2);
-  ctx.quadraticCurveTo(-8, 0, -11, 4.2);
-  ctx.lineTo(-4, 5.8);
-  ctx.quadraticCurveTo(10, 5.4, 19, 0);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(8, 14, 26, 0.55)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  // Spine line and the glowing cockpit.
-  ctx.strokeStyle = 'rgba(70, 92, 122, 0.6)';
-  ctx.beginPath();
-  ctx.moveTo(16, 0);
-  ctx.lineTo(-8, 0);
-  ctx.stroke();
-  const canopy = ctx.createRadialGradient(5.5, -1, 0.5, 5.5, 0, 5);
-  canopy.addColorStop(0, '#ffffff');
-  canopy.addColorStop(0.45, '#aee6ff');
-  canopy.addColorStop(1, 'rgba(43, 127, 212, 0.9)');
-  ctx.fillStyle = canopy;
-  ctx.shadowColor = '#7fd4ff';
-  ctx.shadowBlur = 7;
-  ctx.beginPath();
-  ctx.ellipse(5.5, 0, 5, 3.1, 0, 0, TAU);
-  ctx.fill();
-  ctx.shadowBlur = 0;
-  ctx.restore();
-}
-
-/* ------------------------------------------------------------------ */
-/* HUD                                                                 */
-/* ------------------------------------------------------------------ */
 
 function panel(ctx, x, y, w, h) {
-  const g = ctx.createLinearGradient(0, y, 0, y + h);
-  g.addColorStop(0, 'rgba(13, 22, 42, 0.88)');
-  g.addColorStop(1, 'rgba(6, 10, 20, 0.84)');
-  ctx.fillStyle = g;
+  ctx.fillStyle = PALETTE.panel;
   ctx.strokeStyle = PALETTE.panelEdge;
-  ctx.lineWidth = 1;
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, 10);
   ctx.fill();
   ctx.stroke();
-  // A hairline of light along the top edge.
-  ctx.strokeStyle = 'rgba(190, 220, 255, 0.20)';
-  ctx.beginPath();
-  ctx.moveTo(x + 10, y + 0.5);
-  ctx.lineTo(x + w - 10, y + 0.5);
-  ctx.stroke();
+  ctx.fillStyle = 'rgba(255, 196, 107, 0.16)';
+  ctx.fillRect(x + 10, y + 1, w - 20, 1.4);
 }
 
 function gauge(ctx, x, y, w, label, valueText, frac, stops, warn) {
@@ -1030,7 +1079,6 @@ function gauge(ctx, x, y, w, label, valueText, frac, stops, warn) {
   ctx.textAlign = 'right';
   ctx.fillText(valueText, x + w, y - 4);
   ctx.textAlign = 'left';
-  // Track, gradient fill, segment ticks.
   ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
   ctx.beginPath();
   ctx.roundRect(x, y, w, 11, 5.5);
@@ -1047,11 +1095,29 @@ function gauge(ctx, x, y, w, label, valueText, frac, stops, warn) {
   }
   ctx.fillStyle = 'rgba(5, 8, 14, 0.5)';
   for (let i = 1; i < 10; i += 1) ctx.fillRect(x + (w / 10) * i - 0.5, y + 1.5, 1, 8);
-  ctx.strokeStyle = 'rgba(160, 195, 240, 0.25)';
+  ctx.strokeStyle = 'rgba(255, 196, 107, 0.28)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.roundRect(x, y, w, 11, 5.5);
   ctx.stroke();
+}
+
+function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
+  const words = text.split(' ');
+  let line = '';
+  let lines = 0;
+  for (const word of words) {
+    const test = line === '' ? word : `${line} ${word}`;
+    if (ctx.measureText(test).width > maxWidth && line !== '') {
+      ctx.fillText(line, x, y + lines * lineHeight);
+      lines += 1;
+      if (lines >= maxLines) return;
+      line = word;
+    } else {
+      line = test;
+    }
+  }
+  if (lines < maxLines) ctx.fillText(line, x, y + lines * lineHeight);
 }
 
 function drawHud(ctx, world) {
@@ -1066,8 +1132,8 @@ function drawHud(ctx, world) {
   ctx.fillText('I S V   V E L A  —  S Y S T E M S', px + 14, py + 19);
   gauge(ctx, px + 14, py + 40, pw - 28, 'FUEL', `${Math.round(world.fuel)} / ${FUEL.max}`,
     world.fuel / FUEL.max, world.fuel < 25 ? ['#ff9a7a', '#e33f2e'] : ['#ffd27a', '#ff8a3c'], world.fuel < 25);
-  gauge(ctx, px + 14, py + 76, pw - 28, 'HULL', `${Math.max(0, Math.round(world.hull))}%`,
-    world.hull / 100, world.hull < 35 ? ['#ff9a7a', '#e33f2e'] : ['#a5f0c5', '#2fbf71'], world.hull < 35);
+  gauge(ctx, px + 14, py + 76, pw - 28, 'HULL', `${Math.max(0, Math.round(world.hull))} / ${world.hullMax}`,
+    world.hull / world.hullMax, world.hull < 35 ? ['#ff9a7a', '#e33f2e'] : ['#a5f0c5', '#2fbf71'], world.hull < 35);
   // Data readout.
   ctx.fillStyle = PALETTE.accent;
   ctx.save();
@@ -1083,39 +1149,112 @@ function drawHud(ctx, world) {
   ctx.textAlign = 'right';
   ctx.fillText(`${world.data}`, px + pw - 14, py + 113);
   ctx.textAlign = 'left';
-  // Chart progress as seven pips.
+  // Chart progress as pips, one per body.
   ctx.fillStyle = PALETTE.muted;
   ctx.font = '700 10.5px ' + FONT;
   ctx.fillText('CHARTED', px + 14, py + 138);
+  const n = world.bodies.length;
+  const pipStep = (pw - 84 - 52) / (n - 1);
   world.bodies.forEach((body, i) => {
-    const cx = px + 84 + i * 19;
+    const cx = px + 84 + i * pipStep;
     const cy = py + 134;
     if (body.charted) {
       ctx.fillStyle = PALETTE.good;
       ctx.shadowColor = PALETTE.good;
       ctx.shadowBlur = 5;
       ctx.beginPath();
-      ctx.arc(cx, cy, 5.5, 0, TAU);
+      ctx.arc(cx, cy, 4.6, 0, TAU);
       ctx.fill();
       ctx.shadowBlur = 0;
     } else {
-      ctx.strokeStyle = 'rgba(200, 215, 240, 0.45)';
+      ctx.strokeStyle = 'rgba(230, 220, 195, 0.45)';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(cx, cy, 5.5, 0, TAU);
+      ctx.arc(cx, cy, 4.6, 0, TAU);
       ctx.stroke();
     }
   });
   ctx.fillStyle = PALETTE.text;
   ctx.font = '700 12.5px ' + FONT;
   ctx.textAlign = 'right';
-  ctx.fillText(`${world.chartedCount}/${world.bodies.length}`, px + pw - 14, py + 139);
+  ctx.fillText(`${world.chartedCount}/${n}`, px + pw - 14, py + 139);
   ctx.textAlign = 'left';
   if (world.scooping) {
     ctx.fillStyle = PALETTE.good;
     ctx.font = '700 12px ' + FONT;
     const dots = '.'.repeat(1 + Math.floor(world.time * 2) % 3);
     ctx.fillText(`SCOOPING HYDROGEN${dots}`, px + 14, py + 176);
+  }
+
+  // Upgrades, bottom-left: what Data buys, and what is already fitted.
+  const ux = 16;
+  const uh = 96;
+  const uy = VIEW.height - uh - 16;
+  const uw = 302;
+  panel(ctx, ux, uy, uw, uh);
+  ctx.fillStyle = PALETTE.accent;
+  ctx.font = '700 10.5px ' + FONT;
+  ctx.fillText('U P G R A D E S  —  S P E N D   D A T A', ux + 14, uy + 19);
+  UPGRADES.forEach((u, i) => {
+    const ry = uy + 42 + i * 19;
+    const owned = world.upgrades[u.id];
+    const afford = world.data >= u.cost;
+    ctx.fillStyle = owned ? 'rgba(123, 227, 168, 0.16)' : afford ? 'rgba(255, 180, 84, 0.20)' : 'rgba(255, 255, 255, 0.07)';
+    ctx.beginPath();
+    ctx.roundRect(ux + 14, ry - 10, 17, 15, 4);
+    ctx.fill();
+    ctx.fillStyle = owned ? PALETTE.good : PALETTE.text;
+    ctx.font = '700 10.5px ' + FONT;
+    ctx.textAlign = 'center';
+    ctx.fillText(u.key, ux + 22.5, ry + 1);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = owned ? PALETTE.good : afford ? PALETTE.text : PALETTE.muted;
+    ctx.font = '700 11px ' + FONT;
+    ctx.fillText(u.name, ux + 40, ry + 1);
+    ctx.font = '10.5px ' + FONT;
+    ctx.fillStyle = PALETTE.muted;
+    ctx.fillText(u.blurb, ux + 138, ry + 1);
+    ctx.font = '700 11px ' + FONT;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = owned ? PALETTE.good : afford ? PALETTE.accent : PALETTE.muted;
+    ctx.fillText(owned ? 'FITTED' : `${u.cost} ⬡`, ux + uw - 14, ry + 1);
+    ctx.textAlign = 'left';
+  });
+
+  // Event banners, top centre.
+  if (world.event && world.event.type === 'storm') {
+    const flash = 0.6 + 0.4 * Math.sin(world.time * 7);
+    const label = '⚠  S O L A R   S T O R M  —  H U L L   A T   R I S K  ⚠';
+    ctx.font = '700 13px ' + FONT;
+    const bw = ctx.measureText(label).width + 44;
+    const bx = (VIEW.width - bw) / 2;
+    ctx.fillStyle = `rgba(80, 16, 8, ${0.55 + 0.25 * flash})`;
+    ctx.strokeStyle = `rgba(255, 122, 90, ${0.5 + 0.5 * flash})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(bx, 16, bw, 34, 17);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffd9c9';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, VIEW.width / 2, 38);
+    ctx.textAlign = 'left';
+  } else if (world.beacon) {
+    const label = '✦  D I S T R E S S   B E A C O N  —  A N S W E R   I T   F O R   S A L V A G E  ✦';
+    ctx.font = '700 12.5px ' + FONT;
+    const bw = ctx.measureText(label).width + 44;
+    const bx = (VIEW.width - bw) / 2;
+    ctx.fillStyle = 'rgba(6, 50, 44, 0.72)';
+    ctx.strokeStyle = 'rgba(46, 230, 200, 0.65)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.roundRect(bx, 16, bw, 34, 17);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#c9fff2';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, VIEW.width / 2, 38);
+    ctx.textAlign = 'left';
   }
 
   // Discovery log, the captain's page down the right side.
@@ -1126,7 +1265,7 @@ function drawHud(ctx, world) {
   ctx.fillStyle = PALETTE.accent;
   ctx.font = '700 11px ' + FONT;
   ctx.fillText('D I S C O V E R Y   L O G', panelX + 14, 37);
-  ctx.strokeStyle = 'rgba(140, 180, 255, 0.25)';
+  ctx.strokeStyle = 'rgba(255, 180, 84, 0.25)';
   ctx.beginPath();
   ctx.moveTo(panelX + 14, 46);
   ctx.lineTo(panelX + panelW - 14, 46);
@@ -1155,7 +1294,7 @@ function drawHud(ctx, world) {
   const iy = mapY + 26;
   const iw = mapW - 24;
   const ih = mapH - 38;
-  ctx.strokeStyle = 'rgba(140, 180, 255, 0.13)';
+  ctx.strokeStyle = 'rgba(255, 180, 84, 0.13)';
   ctx.lineWidth = 1;
   for (let gx = 1; gx < 4; gx += 1) {
     ctx.beginPath();
@@ -1169,9 +1308,8 @@ function drawHud(ctx, world) {
     ctx.lineTo(ix + iw, iy + (ih / 3) * gy);
     ctx.stroke();
   }
-  ctx.strokeStyle = 'rgba(140, 180, 255, 0.28)';
+  ctx.strokeStyle = 'rgba(255, 180, 84, 0.28)';
   ctx.strokeRect(ix, iy, iw, ih);
-  // The camera's window on the sector.
   const cam = cameraFor(world);
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
   ctx.strokeRect(
@@ -1181,7 +1319,7 @@ function drawHud(ctx, world) {
   for (const body of world.bodies) {
     const bx = ix + (body.x / SECTOR.width) * iw;
     const by = iy + (body.y / SECTOR.height) * ih;
-    ctx.fillStyle = body.charted ? PALETTE.good : PALETTE.accent;
+    ctx.fillStyle = body.charted ? PALETTE.good : body.kind === 'monolith' ? '#3ef2c8' : PALETTE.accent;
     ctx.beginPath();
     ctx.arc(bx, by, 3.4, 0, TAU);
     ctx.fill();
@@ -1192,9 +1330,22 @@ function drawHud(ctx, world) {
       ctx.stroke();
     }
   }
-  // The ship: a pulsing ring and a heading triangle.
+  if (world.beacon) {
+    const bx = ix + (world.beacon.x / SECTOR.width) * iw;
+    const by = iy + (world.beacon.y / SECTOR.height) * ih;
+    ctx.strokeStyle = `rgba(46, 230, 200, ${0.5 + 0.5 * Math.sin(world.time * 5)})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(bx, by, 5.5, 0, TAU);
+    ctx.stroke();
+  }
+  // PIP, a teal speck glued to the ship's white one.
   const sx = ix + (world.ship.x / SECTOR.width) * iw;
   const sy = iy + (world.ship.y / SECTOR.height) * ih;
+  ctx.fillStyle = '#2ee6c8';
+  ctx.beginPath();
+  ctx.arc(sx - 5, sy - 4, 2.1, 0, TAU);
+  ctx.fill();
   const pulse = fract(world.time * 0.8);
   ctx.strokeStyle = `rgba(255, 255, 255, ${0.55 * (1 - pulse)})`;
   ctx.beginPath();
@@ -1213,12 +1364,12 @@ function drawHud(ctx, world) {
   ctx.restore();
 
   // Controls, in a quiet pill along the bottom.
-  const hint = 'W thrust · A/D turn · S brake · SHIFT boost · E scan · click: set nav mark';
+  const hint = 'W thrust · A/D turn · S brake · SHIFT boost · E scan · 1/2/3 buy upgrades · click: set nav mark';
   ctx.font = '12.5px ' + FONT;
   const hw = ctx.measureText(hint).width + 36;
   const hx = (VIEW.width - hw) / 2;
-  ctx.fillStyle = 'rgba(6, 10, 20, 0.66)';
-  ctx.strokeStyle = 'rgba(140, 180, 255, 0.18)';
+  ctx.fillStyle = 'rgba(4, 16, 12, 0.66)';
+  ctx.strokeStyle = 'rgba(255, 180, 84, 0.18)';
   ctx.beginPath();
   ctx.roundRect(hx, VIEW.height - 38, hw, 26, 13);
   ctx.fill();
@@ -1229,61 +1380,26 @@ function drawHud(ctx, world) {
   ctx.textAlign = 'left';
 }
 
-function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
-  const words = text.split(' ');
-  let line = '';
-  let lines = 0;
-  for (const word of words) {
-    const test = line === '' ? word : `${line} ${word}`;
-    if (ctx.measureText(test).width > maxWidth && line !== '') {
-      ctx.fillText(line, x, y + lines * lineHeight);
-      lines += 1;
-      if (lines >= maxLines) return;
-      line = word;
-    } else {
-      line = test;
-    }
-  }
-  if (lines < maxLines) ctx.fillText(line, x, y + lines * lineHeight);
-}
-
 /* ------------------------------------------------------------------ */
 /* Title and end screens                                               */
 /* ------------------------------------------------------------------ */
 
-/** A big decorative world hanging in the corner of a veil screen. */
-function backdropPlanet(ctx, kind, cx, cy, r) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  const fake = { kind, phase: 1.3, charted: false, scan: 0 };
-  atmosphere(ctx, fake, r);
-  if (kind === 'giant') paintGiant(ctx, fake, r, 2.5);
-  else if (kind === 'ocean') paintOcean(ctx, fake, r, 2.5);
-  else paintEmber(ctx, fake, r, 2.5);
-  ctx.restore();
-}
-
-function veil(ctx, world, kind, title, lines, accent, prompt) {
+function veil(ctx, world, title, lines, accent, prompt) {
   const shade = ctx.createLinearGradient(0, 0, 0, VIEW.height);
-  shade.addColorStop(0, 'rgba(3, 5, 12, 0.42)');
-  shade.addColorStop(0.55, 'rgba(3, 5, 12, 0.58)');
-  shade.addColorStop(1, 'rgba(2, 3, 9, 0.82)');
+  shade.addColorStop(0, 'rgba(3, 10, 7, 0.42)');
+  shade.addColorStop(0.55, 'rgba(3, 10, 7, 0.58)');
+  shade.addColorStop(1, 'rgba(2, 7, 5, 0.82)');
   ctx.fillStyle = shade;
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-  if (kind === 'giant') backdropPlanet(ctx, 'giant', VIEW.width * 0.90, VIEW.height * 1.07, 305);
-  else if (kind === 'ocean') backdropPlanet(ctx, 'ocean', VIEW.width * 0.90, VIEW.height * 1.08, 288);
-  else if (kind === 'ember') backdropPlanet(ctx, 'ember', VIEW.width * 0.05, VIEW.height * 1.12, 268);
 
   ctx.textAlign = 'center';
-  // Eyebrow line above the title.
   ctx.fillStyle = PALETTE.accent;
   ctx.font = '700 12.5px ' + FONT;
   try { ctx.letterSpacing = '5px'; } catch { /* older engines: no tracking */ }
   ctx.fillText('I S V   V E L A   ·   S E C T O R   S U R V E Y', VIEW.width / 2, 168);
-  // The title itself, gradient-filled with a coloured bloom.
   const tg = ctx.createLinearGradient(0, 196, 0, 268);
-  tg.addColorStop(0, '#ffffff');
-  tg.addColorStop(0.55, '#cfe2ff');
+  tg.addColorStop(0, '#fffaf0');
+  tg.addColorStop(0.55, '#ffe3b0');
   tg.addColorStop(1, accent);
   ctx.font = '800 76px ' + FONT;
   try { ctx.letterSpacing = '4px'; } catch { /* older engines: no tracking */ }
@@ -1293,14 +1409,12 @@ function veil(ctx, world, kind, title, lines, accent, prompt) {
   ctx.fillText(title, VIEW.width / 2, 262);
   ctx.shadowBlur = 0;
   try { ctx.letterSpacing = '0px'; } catch { /* older engines: no tracking */ }
-  // A rule under the title.
   const rule = ctx.createLinearGradient(VIEW.width / 2 - 190, 0, VIEW.width / 2 + 190, 0);
   rule.addColorStop(0, 'rgba(255, 180, 84, 0)');
   rule.addColorStop(0.5, 'rgba(255, 180, 84, 0.85)');
   rule.addColorStop(1, 'rgba(255, 180, 84, 0)');
   ctx.fillStyle = rule;
   ctx.fillRect(VIEW.width / 2 - 190, 284, 380, 2);
-  // The lines, shadowed so they read over the planet glow.
   ctx.font = '17px ' + FONT;
   ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
   ctx.shadowBlur = 6;
@@ -1309,7 +1423,6 @@ function veil(ctx, world, kind, title, lines, accent, prompt) {
     ctx.fillText(line, VIEW.width / 2, 330 + i * 29);
   });
   ctx.shadowBlur = 0;
-  // The prompt, as a breathing pill.
   const pulse = 0.72 + 0.28 * Math.sin(world.time * 2.4);
   ctx.font = '700 15px ' + FONT;
   const pw = ctx.measureText(prompt).width + 52;
@@ -1329,73 +1442,31 @@ function veil(ctx, world, kind, title, lines, accent, prompt) {
 
 /** Draw one frame. `screen` is SCREEN_TITLE, SCREEN_PLAY or SCREEN_OVER. */
 export function draw(ctx, world, screen) {
-  updateFx(world);
-  drawBackground(ctx);
-  const cam = cameraFor(world);
+  if (!R) init();
+  if (R.nebulaeBuiltFor !== world) buildNebulae(world);
+  syncScene(world, screen);
+  R.renderer.render(R.scene, R.camera);
 
-  ctx.save();
-  ctx.scale(cam.zoom, cam.zoom);
-  ctx.translate(-cam.x, -cam.y);
-  drawNebulae(ctx, world);
-  drawStars(ctx, world);
-  drawBelt(ctx);
-  drawTrail(ctx);
-
-  for (const pod of world.pods) {
-    if (!pod.taken) drawPod(ctx, pod, world.time);
-  }
-
-  for (const body of world.bodies) drawBody(ctx, body, world.time);
-
-  for (const rock of world.asteroids) drawAsteroid(ctx, rock);
-
-  if (world.nav) {
-    ctx.strokeStyle = 'rgba(127, 212, 255, 0.75)';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([4, 9]);
-    ctx.lineDashOffset = -world.time * 26;
-    ctx.beginPath();
-    ctx.moveTo(world.ship.x, world.ship.y);
-    ctx.lineTo(world.nav.x, world.nav.y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    const p = 12 + Math.sin(world.time * 3) * 2.5;
-    ctx.beginPath();
-    ctx.arc(world.nav.x, world.nav.y, p, 0, TAU);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(world.nav.x, world.nav.y, 2.6, 0, TAU);
-    ctx.fillStyle = 'rgba(160, 225, 255, 0.9)';
-    ctx.fill();
-    ctx.font = '700 10px ' + FONT;
-    ctx.fillStyle = 'rgba(160, 225, 255, 0.85)';
-    ctx.textAlign = 'center';
-    ctx.fillText('NAV', world.nav.x, world.nav.y - p - 7);
-    ctx.textAlign = 'left';
-  }
-
-  drawShip(ctx, world);
-  ctx.restore();
-
-  drawFarSky(ctx, cam, world.time);
+  ctx.clearRect(0, 0, VIEW.width, VIEW.height);
+  if (world.event && world.event.type === 'storm' && screen === SCREEN_PLAY) drawStormStatic(ctx, world);
   drawVignette(ctx);
 
   if (screen !== SCREEN_TITLE) drawHud(ctx, world);
 
   if (screen === SCREEN_TITLE) {
-    veil(ctx, world, 'giant', 'VELA DEEP', [
+    veil(ctx, world, 'VELA DEEP', [
       'A survey of the Vela Deep sector, one tank of fuel at a time.',
-      'Chart all seven bodies: ember world, ocean world, derelict and comet.',
-      'Thrust drifts — brake before the ring, hold E to scan, skim Ostro to refuel.'
-    ], '#8fc3ff', 'PRESS ENTER TO LAUNCH');
+      'Chart all ten bodies: ember world, ocean world, a derelict, a comet — and the Monolith.',
+      'PIP rides your wing. Thrust drifts — brake before the ring, hold E to scan, skim Ostro to refuel.'
+    ], '#ffb454', 'PRESS ENTER TO LAUNCH');
   } else if (screen === SCREEN_OVER) {
     if (world.status === 'won') {
-      veil(ctx, world, 'ocean', 'CHART COMPLETE', [
-        `All seven bodies charted. Survey data banked: ${world.data}.`,
-        'The Vela turns for home with her name on the chart.'
+      veil(ctx, world, 'CHART COMPLETE', [
+        `All ten bodies charted. Survey data banked: ${world.data}.`,
+        'The Vela turns for home with her name on the chart — and PIP takes a bow.'
       ], PALETTE.good, 'PRESS R TO FLY THE SECTOR AGAIN');
     } else {
-      veil(ctx, world, 'ember', 'MISSION LOST', [
+      veil(ctx, world, 'MISSION LOST', [
         world.lostReason,
         `Bodies charted: ${world.chartedCount} of ${world.bodies.length} · Data banked: ${world.data}.`
       ], PALETTE.bad, 'PRESS R TO FLY THE SECTOR AGAIN');

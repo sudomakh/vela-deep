@@ -5,7 +5,7 @@
 // The end scene flies a wasteful pilot who burns the tank dry against one
 // heading, the way a careless run really ends.
 
-import { SCAN, STEP } from './config.js';
+import { STEP } from './config.js';
 import { EVENT_OVER, EVENT_WON } from './world.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
@@ -19,10 +19,9 @@ function wrapAngle(a) {
 
 const IDLE = { turn: 0, thrust: false, boost: false, brake: false, scan: false };
 
-/** One step of survey flying toward the nearest uncharted body. */
-function surveyInput(world) {
+/** One step of flying toward a chosen body: brake into its ring, hold the scan. */
+function targetInput(world, target) {
   const ship = world.ship;
-  const target = world.nearestUncharted(ship.x, ship.y);
   if (!target) return IDLE;
   const dx = target.x - ship.x;
   const dy = target.y - ship.y;
@@ -31,7 +30,7 @@ function surveyInput(world) {
   const diff = wrapAngle(toTarget - ship.angle);
   const input = { turn: 0, thrust: false, boost: false, brake: false, scan: false };
 
-  if (dist < target.radius + SCAN.range - 24) {
+  if (dist < target.radius + world.scanRange - 24) {
     // Inside the ring: kill drift and hold the scan.
     const speed = Math.hypot(ship.vx, ship.vy);
     input.scan = true;
@@ -44,6 +43,11 @@ function surveyInput(world) {
   if (Math.abs(diff) < 0.35 && speedToward < Math.min(150, dist * 0.55)) input.thrust = true;
   if (dist < 200 && speedToward > 55) input.brake = true;
   return input;
+}
+
+/** One step of survey flying toward the nearest uncharted body. */
+function surveyInput(world) {
+  return targetInput(world, world.nearestUncharted(world.ship.x, world.ship.y));
 }
 
 /**
@@ -67,21 +71,43 @@ export function stageShot(name, world) {
   }
 
   if (name === 'play') {
-    // Fly the survey until the first body is charted, then catch the ship
-    // under thrust on its way to the second, the giant still filling the
-    // frame behind it, its chart ring freshly green.
+    // The giant frame, staged deterministically: chart Ostro first, then
+    // burn for a rally point off its western rim and freeze mid-flight —
+    // ship big in frame, flame lit, clear of the name label that rides
+    // the giant's north rim, the ringed giant filling the rest.
+    const ostro = world.bodies.find((b) => b.kind === 'giant');
     const limit = Math.round(240 / STEP);
-    let sinceChart = -1;
-    for (let i = 0; i < limit; i += 1) {
-      world.step(STEP, surveyInput(world));
+    for (let i = 0; i < limit && ostro && !ostro.charted; i += 1) {
+      world.step(STEP, targetInput(world, ostro));
       if (world.status !== 'flying') break;
-      if (sinceChart < 0 && world.chartedCount >= 1) sinceChart = 0;
-      if (sinceChart >= 0) {
-        sinceChart += 1;
-        if (sinceChart > 27 && world.ship.thrusting) {
-          for (let j = 0; j < 5; j += 1) world.step(STEP, surveyInput(world));
-          break;
-        }
+    }
+    if (ostro && ostro.charted && world.status === 'flying') {
+      const rally = { x: ostro.x - (ostro.radius + 175), y: ostro.y - 34, radius: -60 };
+      const leg = Math.round(20 / STEP);
+      for (let i = 0; i < leg; i += 1) {
+        world.step(STEP, targetInput(world, rally));
+        if (world.status !== 'flying') break;
+        const d = Math.hypot(rally.x - world.ship.x, rally.y - world.ship.y);
+        if ((d < 165 && world.ship.thrusting) || d < 80) break;
+      }
+    }
+    return SCREEN_PLAY;
+  }
+
+  if (name === 'mono') {
+    // The poster frame: fly straight to the Monolith and catch the ship
+    // (and PIP, riding off its wing) mid-scan against the slab, scan arc
+    // lit, debris belt strewn around — the survey meeting the oldest thing
+    // in the sector.
+    const monolith = world.bodies.find((b) => b.kind === 'monolith');
+    const limit = Math.round(420 / STEP);
+    for (let i = 0; i < limit; i += 1) {
+      world.step(STEP, targetInput(world, monolith));
+      if (world.status !== 'flying') break;
+      if (world.scanTarget >= 0 && world.bodies[world.scanTarget] === monolith && !monolith.charted) {
+        const dist = Math.hypot(monolith.x - world.ship.x, monolith.y - world.ship.y);
+        if (monolith.scan >= 0.3 && dist <= monolith.radius + 130) break;
+        if (monolith.scan >= 0.92) break;
       }
     }
     return SCREEN_PLAY;
