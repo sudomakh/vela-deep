@@ -7,7 +7,7 @@
 
 import { STEP } from './config.js';
 import { EVENT_OVER, EVENT_WON } from './world.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, setForegroundRocks } from './render.js';
 
 const TAU = Math.PI * 2;
 
@@ -60,6 +60,7 @@ function surveyInput(world) {
  */
 export function stageShot(name, world) {
   world.reset(world.seedValue);
+  setForegroundRocks(null);
 
   if (name === 'end') {
     const careless = { turn: 0.22, thrust: true, boost: false, brake: false, scan: false };
@@ -91,6 +92,14 @@ export function stageShot(name, world) {
         if ((d < 165 && world.ship.thrusting) || d < 80) break;
       }
     }
+    // Poster layering: dark rocks hung off the camera's near corners, so
+    // the frame reads foreground — ship — giant, not ship on wallpaper.
+    setForegroundRocks([
+      { dx: -380, dz: -40, y: 0, s: 74 },
+      { dx: 400, dz: -140, y: 130, s: 58 },
+      { dx: -300, dz: -330, y: 160, s: 48 },
+      { dx: -250, dz: 95, y: -24, s: 106 }
+    ]);
     return SCREEN_PLAY;
   }
 
@@ -110,6 +119,11 @@ export function stageShot(name, world) {
         if (monolith.scan >= 0.92) break;
       }
     }
+    setForegroundRocks([
+      { dx: -370, dz: -30, y: -4, s: 100 },
+      { dx: 395, dz: -120, y: 120, s: 60 },
+      { dx: -285, dz: -320, y: 165, s: 50 }
+    ]);
     return SCREEN_PLAY;
   }
 
