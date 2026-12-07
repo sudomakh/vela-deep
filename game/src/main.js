@@ -54,7 +54,7 @@ function frame() {
     const events = world.step(STEP, input.read());
     if (world.lastCharted && world.lastCharted.name !== lastChartedName) {
       lastChartedName = world.lastCharted.name;
-      announce(`${lastChartedName} charted. ${world.chartedCount} of ${world.bodies.length}.`);
+      announce(`${lastChartedName} charted. ${world.chartedCount} of ${world.bodies.filter((b) => b.kind !== 'exchange').length}.`);
     }
     if (world.status !== 'flying') screen = SCREEN_OVER;
   } else if (screen === SCREEN_OVER) {

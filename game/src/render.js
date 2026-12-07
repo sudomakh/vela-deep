@@ -60,7 +60,7 @@ function canvasTexture(w, h, paint) {
 }
 
 function bandsTexture(stops, wobble, seed) {
-  return canvasTexture(512, 256, (g, w, h) => {
+  return canvasTexture(768, 384, (g, w, h) => {
     let y = 0;
     let i = 0;
     while (y < h) {
@@ -88,10 +88,10 @@ function planetTexture(kind, seed) {
     case 'desert':
       return bandsTexture(['#d9ab5e', '#c1903c', '#e5c078', '#a8742f', '#dcb26a'], 6, seed + 40);
     case 'ocean':
-      return canvasTexture(512, 256, (g, w, h) => {
+      return canvasTexture(768, 384, (g, w, h) => {
         g.fillStyle = '#175d75';
         g.fillRect(0, 0, w, h);
-        for (let i = 0; i < 46; i += 1) {
+        for (let i = 0; i < 70; i += 1) {
           const y = hash(seed + i * 1.31) * h;
           const len = 60 + hash(seed + i * 2.7) * 220;
           const x = hash(seed + i * 4.1) * w;
@@ -102,26 +102,59 @@ function planetTexture(kind, seed) {
           g.bezierCurveTo(x + len * 0.3, y - 12 + hash(i) * 24, x + len * 0.7, y + 12 - hash(i) * 24, x + len, y);
           g.stroke();
         }
-        for (let i = 0; i < 260; i += 1) {
+        for (let i = 0; i < 420; i += 1) {
           g.fillStyle = `rgba(230, 250, 255, ${0.05 + hash(seed + i * 9.1) * 0.13})`;
           g.fillRect(hash(seed + i * 3.7) * w, hash(seed + i * 6.3) * h, 2.4, 1.6);
+        }
+        // Cloud swirls: soft white arcs that read as weather from orbit.
+        for (let i = 0; i < 26; i += 1) {
+          const cx = hash(seed + i * 8.3) * w;
+          const cy = hash(seed + i * 4.9) * h;
+          const cr = 16 + hash(seed + i * 6.1) * 46;
+          const grad = g.createRadialGradient(cx, cy, 2, cx, cy, cr);
+          grad.addColorStop(0, `rgba(240, 252, 255, ${0.16 + hash(seed + i) * 0.14})`);
+          grad.addColorStop(1, 'rgba(240, 252, 255, 0)');
+          g.fillStyle = grad;
+          g.beginPath();
+          g.arc(cx, cy, cr, 0, TAU);
+          g.fill();
+          g.strokeStyle = `rgba(240, 252, 255, ${0.10 + hash(seed + i * 3) * 0.10})`;
+          g.lineWidth = 2.2;
+          g.beginPath();
+          g.arc(cx, cy, cr * 0.62, hash(seed + i) * 3, hash(seed + i) * 3 + 2.4);
+          g.stroke();
         }
       });
     case 'ember':
     case 'forge':
-      return canvasTexture(512, 256, (g, w, h) => {
+      return canvasTexture(768, 384, (g, w, h) => {
         g.fillStyle = kind === 'ember' ? '#191114' : '#241b16';
         g.fillRect(0, 0, w, h);
-        for (let i = 0; i < 380; i += 1) {
+        for (let i = 0; i < 560; i += 1) {
           const v = 18 + hash(seed + i * 1.9) * 30;
           g.fillStyle = `rgb(${v + 14}, ${v * 0.8}, ${v * 0.62})`;
           g.beginPath();
           g.arc(hash(seed + i * 3.3) * w, hash(seed + i * 5.1) * h, 2 + hash(seed + i) * 9, 0, TAU);
           g.fill();
         }
+        // Craters: dark bowls with one lit rim, so the rock reads as terrain.
+        for (let i = 0; i < 34; i += 1) {
+          const cx = hash(seed + i * 4.3) * w;
+          const cy = hash(seed + i * 6.7) * h;
+          const cr = 5 + hash(seed + i * 2.9) * 17;
+          g.fillStyle = 'rgba(6, 4, 6, 0.5)';
+          g.beginPath();
+          g.arc(cx, cy, cr, 0, TAU);
+          g.fill();
+          g.strokeStyle = 'rgba(190, 130, 90, 0.35)';
+          g.lineWidth = 1.6;
+          g.beginPath();
+          g.arc(cx, cy, cr, Math.PI * 1.05, Math.PI * 1.75);
+          g.stroke();
+        }
         // Glowing cracks: random walks that branch like lightning in rock.
         g.lineCap = 'round';
-        for (let i = 0; i < 30; i += 1) {
+        for (let i = 0; i < 44; i += 1) {
           let x = hash(seed + i * 7.7) * w;
           let y = hash(seed + i * 3.9) * h;
           g.strokeStyle = kind === 'ember' ? 'rgba(255, 122, 46, 0.95)' : 'rgba(255, 158, 64, 0.9)';
@@ -141,17 +174,31 @@ function planetTexture(kind, seed) {
         g.shadowBlur = 0;
       });
     case 'ice':
-      return canvasTexture(512, 256, (g, w, h) => {
+      return canvasTexture(768, 384, (g, w, h) => {
         g.fillStyle = '#c4e2ee';
         g.fillRect(0, 0, w, h);
-        for (let i = 0; i < 30; i += 1) {
+        for (let i = 0; i < 44; i += 1) {
           g.fillStyle = `rgba(255, 255, 255, ${0.12 + hash(seed + i) * 0.2})`;
           g.beginPath();
           g.arc(hash(seed + i * 2.9) * w, hash(seed + i * 4.7) * h, 14 + hash(seed + i * 7) * 44, 0, TAU);
           g.fill();
         }
+        // Pressure ridges: long bright seams where the ice shelf buckled.
+        g.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+        for (let i = 0; i < 12; i += 1) {
+          let x = hash(seed + i * 11.3) * w;
+          const y0 = hash(seed + i * 13.7) * h;
+          g.lineWidth = 1.4 + hash(seed + i) * 1.6;
+          g.beginPath();
+          g.moveTo(x, y0);
+          for (let s = 0; s < 5; s += 1) {
+            x += 30 + hash(seed + i + s * 2) * 46;
+            g.lineTo(x, y0 + (hash(seed + i * 3 + s) - 0.5) * 26);
+          }
+          g.stroke();
+        }
         g.strokeStyle = 'rgba(110, 170, 200, 0.55)';
-        for (let i = 0; i < 22; i += 1) {
+        for (let i = 0; i < 30; i += 1) {
           let x = hash(seed + i * 5.3) * w;
           let y = hash(seed + i * 8.1) * h;
           g.lineWidth = 1 + hash(seed + i) * 1.4;
@@ -166,10 +213,10 @@ function planetTexture(kind, seed) {
         }
       });
     case 'shard':
-      return canvasTexture(512, 256, (g, w, h) => {
+      return canvasTexture(768, 384, (g, w, h) => {
         g.fillStyle = '#57665f';
         g.fillRect(0, 0, w, h);
-        for (let i = 0; i < 300; i += 1) {
+        for (let i = 0; i < 440; i += 1) {
           const v = 60 + hash(seed + i * 2.3) * 46;
           g.fillStyle = `rgb(${v * 0.82}, ${v}, ${v * 0.9})`;
           g.beginPath();
@@ -199,6 +246,25 @@ function planetTexture(kind, seed) {
   }
 }
 
+/** Wispy alpha cloud layer for the giant and the ocean world. */
+function cloudTexture(seed) {
+  return canvasTexture(768, 384, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    for (let i = 0; i < 90; i += 1) {
+      const cx = hash(seed + i * 3.9) * w;
+      const cy = hash(seed + i * 6.3) * h;
+      const cr = 14 + hash(seed + i * 2.2) * 52;
+      const grad = g.createRadialGradient(cx, cy, 1, cx, cy, cr);
+      grad.addColorStop(0, `rgba(255, 252, 244, ${0.10 + hash(seed + i) * 0.16})`);
+      grad.addColorStop(1, 'rgba(255, 252, 244, 0)');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.ellipse(cx, cy, cr * 1.9, cr * 0.55, 0, 0, TAU);
+      g.fill();
+    }
+  });
+}
+
 /** A soft radial glow sprite texture in one colour. */
 function glowTexture(r, gcol, b, inner = 1) {
   return canvasTexture(128, 128, (g) => {
@@ -219,6 +285,7 @@ const GLOW_TONES = {
   forge: [255, 150, 70],
   comet: [190, 230, 255],
   station: [170, 200, 235],
+  exchange: [255, 205, 110],
   desert: [255, 196, 96],
   shard: [110, 255, 224],
   monolith: [64, 242, 200]
@@ -260,6 +327,15 @@ function labelSprite(name, charted) {
 /* ------------------------------------------------------------------ */
 
 let R = null; // the render state, built on first draw
+
+/**
+ * Poster staging hook: near-camera silhouette rocks for the screenshot
+ * scenes, as {dx, dz, y, s} offsets from the ship. Null in normal play.
+ */
+let FG_SPEC = null;
+export function setForegroundRocks(spec) {
+  FG_SPEC = spec;
+}
 
 function makeGlowSprite(tone, scale, opacity) {
   const [r, g, b] = tone;
@@ -314,6 +390,22 @@ function buildBodyNode(def, index) {
     slab.rotation.y = 0.5;
     group.add(slab);
     node.spinTarget = slab;
+    // Light architecture at the slab's feet: two amber guide strips and a
+    // ring of small teal pylons, so the site reads as tended, not found.
+    const stripMat = new THREE.MeshBasicMaterial({ color: 0xffb454 });
+    for (const side of [-1, 1]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(64, 1.2, 3), stripMat);
+      strip.position.set(side * 6, 1, side * 26);
+      strip.rotation.y = 0.5;
+      group.add(strip);
+    }
+    const pylonMat = new THREE.MeshStandardMaterial({ color: 0x223330, roughness: 0.5, metalness: 0.6, emissive: 0x2ef2c8, emissiveIntensity: 1.4 });
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i / 8) * TAU;
+      const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.3, 9, 6), pylonMat);
+      pylon.position.set(Math.cos(a) * 44, 4.5, Math.sin(a) * 44);
+      group.add(pylon);
+    }
     const light = new THREE.PointLight(0x3ef2c8, 1.5, 560);
     light.position.y = 46;
     group.add(light);
@@ -333,6 +425,69 @@ function buildBodyNode(def, index) {
     disc.rotation.x = -Math.PI / 2;
     disc.position.y = -1.5;
     group.add(disc);
+  } else if (def.kind === 'exchange') {
+    // Kestrel Exchange: the sector's one working trade dock — a grand
+    // rotating habitat ring on a lit spine, docking arms with amber lamps,
+    // solar wings, and a warm window band. The biggest silhouette in frame.
+    const metal = new THREE.MeshStandardMaterial({ color: 0xb9c4c9, roughness: 0.38, metalness: 0.85 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x39434b, roughness: 0.55, metalness: 0.7 });
+    const spine = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 74, 14), metal);
+    spine.rotation.z = Math.PI / 2;
+    spine.position.y = 10;
+    group.add(spine);
+    const winTex = canvasTexture(256, 32, (g, w, h) => {
+      g.fillStyle = '#2a2118';
+      g.fillRect(0, 0, w, h);
+      for (let x = 6; x < w; x += 14) {
+        g.fillStyle = hash(x * 1.7) > 0.32 ? '#ffd98f' : '#57452a';
+        g.fillRect(x, 10, 7, 11);
+      }
+    });
+    const ringGroup = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(40, 6.5, 12, 44),
+      new THREE.MeshStandardMaterial({ color: 0x8e9aa1, roughness: 0.42, metalness: 0.8 }));
+    ring.rotation.y = Math.PI / 2;
+    ringGroup.add(ring);
+    const winBand = new THREE.Mesh(new THREE.TorusGeometry(40, 6.9, 8, 44),
+      new THREE.MeshStandardMaterial({ color: 0x33270f, emissive: 0xffc46b, emissiveIntensity: 1.15, emissiveMap: winTex, map: winTex, roughness: 0.4 }));
+    winBand.rotation.y = Math.PI / 2;
+    ringGroup.add(winBand);
+    for (let i = 0; i < 4; i += 1) {
+      const a = (i / 4) * Math.PI;
+      const spoke = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 76, 8), dark);
+      spoke.rotation.x = a; // lies in the ring's YZ plane, hub to rim both ways
+      ringGroup.add(spoke);
+    }
+    ringGroup.position.y = 10;
+    group.add(ringGroup);
+    node.spinTarget = ringGroup;
+    // Docking arms fore and aft, amber lamp at each tip.
+    node.dockLamps = [];
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(30, 2.6, 4.4), dark);
+      arm.position.set(side * 44, 10, 0);
+      group.add(arm);
+      const lampMat = new THREE.MeshBasicMaterial({ color: 0xffb454 });
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(2.2, 10, 8), lampMat);
+      lamp.position.set(side * 59, 10, 0);
+      group.add(lamp);
+      node.dockLamps.push(lampMat);
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(44, 1.4, 17),
+        new THREE.MeshStandardMaterial({ color: 0x14424e, roughness: 0.35, metalness: 0.4, emissive: 0x0d3a44, emissiveIntensity: 0.55 }));
+      panel.position.set(side * 20, 26, 0);
+      panel.rotation.z = side * 0.16;
+      group.add(panel);
+    }
+    const dockLight = new THREE.PointLight(0xffc46b, 1.1, 620);
+    dockLight.position.y = 26;
+    group.add(dockLight);
+    node.light = dockLight;
+    const beaconMat2 = new THREE.MeshBasicMaterial({ color: 0x51ff9a });
+    const beaconTop = new THREE.Mesh(new THREE.SphereGeometry(2.4, 10, 8), beaconMat2);
+    beaconTop.position.y = 24;
+    group.add(beaconTop);
+    node.beaconMat = beaconMat2;
+    group.position.y = 6;
   } else if (def.kind === 'station') {
     const metal = new THREE.MeshStandardMaterial({ color: 0x93a3ad, roughness: 0.42, metalness: 0.85 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x39434b, roughness: 0.6, metalness: 0.7 });
@@ -400,6 +555,15 @@ function buildBodyNode(def, index) {
     sphere.rotation.z = 0.18;
     group.add(sphere);
     node.spinTarget = sphere;
+    if (def.kind === 'giant' || def.kind === 'ocean') {
+      const clouds = new THREE.Mesh(
+        new THREE.SphereGeometry(r * 1.04, 36, 24),
+        new THREE.MeshStandardMaterial({ map: cloudTexture(index * 7 + 3), transparent: true, roughness: 1, depthWrite: false })
+      );
+      clouds.rotation.z = 0.18;
+      group.add(clouds);
+      node.clouds = clouds;
+    }
     const shell = new THREE.Mesh(
       new THREE.SphereGeometry(r * 1.13, 32, 22),
       new THREE.MeshBasicMaterial({
@@ -518,16 +682,58 @@ function buildShip() {
       new THREE.MeshStandardMaterial({ color: 0x552200, emissive: 0xff8a3c, emissiveIntensity: 1.6 }));
     tip.position.set(-11.5, -0.4, side * 16.6);
     ship.add(tip);
-    const nav = new THREE.Mesh(new THREE.SphereGeometry(1.5, 8, 8),
-      new THREE.MeshBasicMaterial({ color: side < 0 ? 0xff4a3c : 0x51ff9a }));
+    const navMat = new THREE.MeshBasicMaterial({ color: side < 0 ? 0xff4a3c : 0x51ff9a });
+    const nav = new THREE.Mesh(new THREE.SphereGeometry(1.5, 8, 8), navMat);
     nav.position.set(-4, 0.6, side * 13.5);
     ship.add(nav);
-    if (side < 0) ship.userData.navL = nav; else ship.userData.navR = nav;
+    if (side < 0) ship.userData.navMatL = navMat; else ship.userData.navMatR = navMat;
   }
   const fin = new THREE.Mesh(new THREE.BoxGeometry(8, 6.5, 1), accentMat);
   fin.position.set(-9.5, 3.6, 0);
   fin.rotation.z = 0.35;
   ship.add(fin);
+
+  // Greeble pass: the ship stops reading as three primitives and starts
+  // reading as a machine — spine tanks, a dish, hull panel seams, amber
+  // accent stripes and a row of lit portholes down the flank.
+  for (const side of [-1, 1]) {
+    const tank = new THREE.Mesh(new THREE.CapsuleGeometry(2.1, 6.5, 4, 10), darkMat);
+    tank.rotation.z = Math.PI / 2;
+    tank.position.set(-3.5, -3.4, side * 4.6);
+    ship.add(tank);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(15, 0.85, 0.5),
+      new THREE.MeshStandardMaterial({ color: 0xd97c2b, roughness: 0.4, metalness: 0.4, emissive: 0x903c00, emissiveIntensity: 0.55 }));
+    stripe.position.set(0.5, 1.1, side * 5.62);
+    ship.add(stripe);
+  }
+  const keel = new THREE.Mesh(new THREE.BoxGeometry(13, 1.6, 3.2), darkMat);
+  keel.position.set(-1, -4.6, 0);
+  ship.add(keel);
+  const dish = new THREE.Mesh(new THREE.SphereGeometry(3.1, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2.6),
+    new THREE.MeshStandardMaterial({ color: 0xcabf9f, roughness: 0.3, metalness: 0.7, side: THREE.DoubleSide }));
+  dish.position.set(-6.5, 5.4, 0);
+  dish.rotation.x = -0.5;
+  dish.rotation.z = 0.35;
+  ship.add(dish);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 5.5, 6), darkMat);
+  mast.position.set(-6.5, 3.4, 0);
+  ship.add(mast);
+  const portMat = new THREE.MeshBasicMaterial({ color: 0xffd98f });
+  for (let i = 0; i < 4; i += 1) {
+    for (const side of [-1, 1]) {
+      const port = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.15, 0.4), portMat);
+      port.position.set(-3.5 + i * 3.1, -0.9, side * 5.6);
+      ship.add(port);
+    }
+  }
+  const seamMat = new THREE.MeshBasicMaterial({ color: 0x4a4234 });
+  for (const sx of [-6, 1.5, 8.5]) {
+    const seam = new THREE.Mesh(new THREE.TorusGeometry(5.62, 0.28, 6, 20), seamMat);
+    seam.rotation.y = Math.PI / 2;
+    seam.position.x = sx;
+    seam.scale.set(1, 1, 0.92);
+    ship.add(seam);
+  }
 
   // Engine flame: two additive cones, lit by one real point light.
   const flame = new THREE.Group();
@@ -794,9 +1000,29 @@ function init() {
   veilLight.position.set(-260, 320, 160);
   camera.add(veilLight);
 
+  // Foreground silhouette rocks: near-camera, unlit, pure shape. The
+  // screenshot staging enables them so poster frames gain a near layer.
+  const fgGroup = new THREE.Group();
+  const fgMat = new THREE.MeshBasicMaterial({ color: 0x16261b, fog: false });
+  const fgRocks = [];
+  for (let i = 0; i < 6; i += 1) {
+    const geo = new THREE.DodecahedronGeometry(1, 0);
+    const posA = geo.attributes.position;
+    for (let v = 0; v < posA.count; v += 1) {
+      const j = 0.72 + hash(i * 31 + v * 3.7) * 0.6;
+      posA.setXYZ(v, posA.getX(v) * j, posA.getY(v) * j * 0.8, posA.getZ(v) * j);
+    }
+    geo.computeVertexNormals();
+    const rock = new THREE.Mesh(geo, fgMat);
+    rock.visible = false;
+    fgGroup.add(rock);
+    fgRocks.push(rock);
+  }
+  scene.add(fgGroup);
+
   R = {
     renderer, scene, camera, sun, sunLight, starGroup, nebulaGroup, bodies,
-    rocks, ship, pip, pods, beacon, shipTrail, pipTrail, veilPlanet, veilSphere, veilRing,
+    rocks, ship, pip, pods, beacon, shipTrail, pipTrail, veilPlanet, veilSphere, veilRing, fgRocks,
     nebulaeBuiltFor: null, lastAngle: 0, bank: 0, trailClock: 0, veilKind: null, navMark: null
   };
   return R;
@@ -875,6 +1101,7 @@ function syncScene(world, screen) {
       else if (node.def.kind === 'station') node.spinTarget.rotation.x = t * 0.25 + body.phase;
       else node.spinTarget.rotation.y = t * 0.03 * (i % 2 ? 1 : -1) + body.phase;
     }
+    if (node.clouds) node.clouds.rotation.y = t * 0.045 * (i % 2 ? 1 : -1) + body.phase;
     if (node.orbiters) {
       node.orbiters.forEach((s, k) => {
         const a = t * (0.24 + k * 0.05) + k * 1.7 + body.phase;
@@ -884,6 +1111,15 @@ function syncScene(world, screen) {
       node.light.intensity = 1.3 + Math.sin(t * 1.7 + body.phase) * 0.45;
     }
     if (node.beaconMat) node.beaconMat.color.setHex(Math.sin(t * 4 + body.phase) > 0 ? 0xff5a4a : 0x571d16);
+    if (node.def.kind === 'exchange') {
+      const warm = Math.sin(t * 4 + body.phase) > 0;
+      node.beaconMat.color.setHex(warm ? 0x51ff9a : 0x14401f);
+      if (node.dockLamps) {
+        const lampOn = Math.sin(t * 2.6 + body.phase) > -0.25;
+        node.dockLamps.forEach((m) => m.color.setHex(lampOn ? 0xffb454 : 0x6b4a1c));
+      }
+      if (node.light) node.light.intensity = world.docked ? 1.9 : 1.1;
+    }
     const range = body.radius + world.scanRange;
     node.scanRing.scale.set(range, range, 1);
     node.ringMat.opacity = world.scanTarget === i ? 0.65 + 0.3 * Math.sin(t * 6) : 0.32;
@@ -962,8 +1198,8 @@ function syncScene(world, screen) {
     R.ship.userData.engineLight.intensity = 0.35;
   }
   const blink = Math.sin(t * 3.2) > 0;
-  R.ship.userData.navL.material.color.setHex(blink ? 0xff4a3c : 0x571d16);
-  R.ship.userData.navR.material.color.setHex(blink ? 0x51ff9a : 0x14401f);
+  R.ship.userData.navMatL.color.setHex(blink ? 0xff4a3c : 0x571d16);
+  R.ship.userData.navMatR.color.setHex(blink ? 0x51ff9a : 0x14401f);
 
   // PIP: station off the port wing, bobbing, ring humming, eye on the ship.
   const orbit = ship.angle + 2.45 + Math.sin(t * 0.7) * 0.22;
@@ -1002,6 +1238,17 @@ function syncScene(world, screen) {
   } else if (R.navMark) {
     R.navMark.visible = false;
   }
+
+  // Foreground silhouettes: parked off the camera's near corners while a
+  // poster scene runs, hidden in every other frame.
+  R.fgRocks.forEach((rock, i) => {
+    const spec = FG_SPEC && FG_SPEC[i];
+    rock.visible = !!spec && screen === SCREEN_PLAY;
+    if (!spec) return;
+    rock.position.set(tx + spec.dx, spec.y, tz + spec.dz);
+    rock.scale.set(spec.s, spec.s * 0.8, spec.s);
+    rock.rotation.set(t * 0.03 * (i + 1), t * 0.021 * (i + 2), 0);
+  });
 
   // Veil backdrop planet (title / end screens), dressed per screen.
   const veilKind = screen === SCREEN_TITLE ? 'giant' : screen === SCREEN_OVER
@@ -1058,30 +1305,99 @@ function drawStormStatic(ctx, world) {
 }
 
 function panel(ctx, x, y, w, h) {
-  ctx.fillStyle = PALETTE.panel;
+  ctx.fillStyle = 'rgba(5, 19, 15, 0.86)';
   ctx.strokeStyle = PALETTE.panelEdge;
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, 10);
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = 'rgba(255, 196, 107, 0.16)';
-  ctx.fillRect(x + 10, y + 1, w - 20, 1.4);
+  // The house signature: one thick amber bar riding the panel's top edge,
+  // with a short teal counter-bar — a designed object, not a debug box.
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 10);
+  ctx.clip();
+  const bar = ctx.createLinearGradient(x, 0, x + w, 0);
+  bar.addColorStop(0, '#ffb454');
+  bar.addColorStop(0.72, '#ffb454');
+  bar.addColorStop(0.72, '#2ee6c8');
+  bar.addColorStop(1, '#2ee6c8');
+  ctx.fillStyle = bar;
+  ctx.fillRect(x, y, w, 4.5);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+  ctx.fillRect(x, y + 4.5, w, 1);
+  ctx.restore();
 }
 
-function gauge(ctx, x, y, w, label, valueText, frac, stops, warn) {
-  ctx.fillStyle = PALETTE.muted;
-  ctx.font = '700 10.5px ' + FONT;
+/** Tiny shape-icons for the gauges: droplet, shield, data diamond. */
+function gaugeIcon(ctx, kind, cx, cy, color) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  if (kind === 'fuel') {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 7);
+    ctx.bezierCurveTo(cx + 5.4, cy - 0.5, cx + 5.8, cy + 2.2, cx + 5.8, cy + 3.6);
+    ctx.bezierCurveTo(cx + 5.8, cy + 7.4, cx + 3.2, cy + 9, cx, cy + 9);
+    ctx.bezierCurveTo(cx - 3.2, cy + 9, cx - 5.8, cy + 7.4, cx - 5.8, cy + 3.6);
+    ctx.bezierCurveTo(cx - 5.8, cy + 2.2, cx - 5.4, cy - 0.5, cx, cy - 7);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(4, 16, 12, 0.55)';
+    ctx.beginPath();
+    ctx.arc(cx - 1.6, cy + 3.4, 2, 0, TAU);
+    ctx.fill();
+  } else if (kind === 'hull') {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 8);
+    ctx.lineTo(cx + 6.8, cy - 5.4);
+    ctx.lineTo(cx + 6.8, cy + 1.6);
+    ctx.bezierCurveTo(cx + 6.8, cy + 6.2, cx + 3.4, cy + 8.4, cx, cy + 9.6);
+    ctx.bezierCurveTo(cx - 3.4, cy + 8.4, cx - 6.8, cy + 6.2, cx - 6.8, cy + 1.6);
+    ctx.lineTo(cx - 6.8, cy - 5.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(4, 16, 12, 0.55)';
+    ctx.fillRect(cx - 1.1, cy - 3.4, 2.2, 7.4);
+    ctx.fillRect(cx - 3.4, cy - 1.1, 6.8, 2.2);
+  } else {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillRect(-5, -5, 10, 10);
+    ctx.fillStyle = 'rgba(4, 16, 12, 0.5)';
+    ctx.fillRect(-2, -2, 4, 4);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function sectionTitle(ctx, x, y, text) {
+  ctx.fillStyle = PALETTE.accent;
+  ctx.fillRect(x, y - 8, 4, 11);
+  ctx.font = '800 12px ' + FONT;
   ctx.textAlign = 'left';
-  ctx.fillText(label, x, y - 5);
+  try { ctx.letterSpacing = '2.5px'; } catch { /* older engines: no tracking */ }
+  ctx.fillText(text, x + 11, y);
+  try { ctx.letterSpacing = '0px'; } catch { /* older engines: no tracking */ }
+}
+
+function gauge(ctx, x, y, w, kind, label, valueText, frac, stops, warn) {
+  gaugeIcon(ctx, kind, x + 8, y - 1, warn ? '#ff8a76' : stops[1]);
+  ctx.fillStyle = PALETTE.muted;
+  ctx.font = '800 10px ' + FONT;
+  ctx.textAlign = 'left';
+  try { ctx.letterSpacing = '1.6px'; } catch { /* older engines: no tracking */ }
+  ctx.fillText(label, x + 22, y - 5);
+  try { ctx.letterSpacing = '0px'; } catch { /* older engines: no tracking */ }
   ctx.fillStyle = warn ? PALETTE.bad : PALETTE.text;
-  ctx.font = '700 12.5px ' + FONT;
+  ctx.font = '800 17px ' + FONT;
   ctx.textAlign = 'right';
-  ctx.fillText(valueText, x + w, y - 4);
+  ctx.fillText(valueText, x + w, y - 2);
   ctx.textAlign = 'left';
   ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
   ctx.beginPath();
-  ctx.roundRect(x, y, w, 11, 5.5);
+  ctx.roundRect(x, y + 3, w, 12, 6);
   ctx.fill();
   const fw = Math.max(0, Math.min(1, frac)) * w;
   if (fw > 2) {
@@ -1090,15 +1406,15 @@ function gauge(ctx, x, y, w, label, valueText, frac, stops, warn) {
     g.addColorStop(1, stops[1]);
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.roundRect(x, y, fw, 11, 5.5);
+    ctx.roundRect(x, y + 3, fw, 12, 6);
     ctx.fill();
   }
   ctx.fillStyle = 'rgba(5, 8, 14, 0.5)';
-  for (let i = 1; i < 10; i += 1) ctx.fillRect(x + (w / 10) * i - 0.5, y + 1.5, 1, 8);
+  for (let i = 1; i < 10; i += 1) ctx.fillRect(x + (w / 10) * i - 0.5, y + 4.5, 1, 9);
   ctx.strokeStyle = 'rgba(255, 196, 107, 0.28)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.roundRect(x, y, w, 11, 5.5);
+  ctx.roundRect(x, y + 3, w, 12, 6);
   ctx.stroke();
 }
 
@@ -1124,40 +1440,37 @@ function drawHud(ctx, world) {
   // Ship's systems, top-left in one panel.
   const px = 16;
   const py = 16;
-  const pw = 258;
-  panel(ctx, px, py, pw, 158);
-  ctx.fillStyle = PALETTE.accent;
-  ctx.font = '700 10.5px ' + FONT;
-  ctx.textAlign = 'left';
-  ctx.fillText('I S V   V E L A  —  S Y S T E M S', px + 14, py + 19);
-  gauge(ctx, px + 14, py + 40, pw - 28, 'FUEL', `${Math.round(world.fuel)} / ${FUEL.max}`,
+  const pw = 272;
+  panel(ctx, px, py, pw, 178);
+  sectionTitle(ctx, px + 14, py + 25, 'ISV VELA — SYSTEMS');
+  gauge(ctx, px + 14, py + 52, pw - 28, 'fuel', 'FUEL', `${Math.round(world.fuel)} / ${FUEL.max}`,
     world.fuel / FUEL.max, world.fuel < 25 ? ['#ff9a7a', '#e33f2e'] : ['#ffd27a', '#ff8a3c'], world.fuel < 25);
-  gauge(ctx, px + 14, py + 76, pw - 28, 'HULL', `${Math.max(0, Math.round(world.hull))} / ${world.hullMax}`,
+  gauge(ctx, px + 14, py + 94, pw - 28, 'hull', 'HULL', `${Math.max(0, Math.round(world.hull))} / ${world.hullMax}`,
     world.hull / world.hullMax, world.hull < 35 ? ['#ff9a7a', '#e33f2e'] : ['#a5f0c5', '#2fbf71'], world.hull < 35);
-  // Data readout.
-  ctx.fillStyle = PALETTE.accent;
-  ctx.save();
-  ctx.translate(px + 19, py + 108);
-  ctx.rotate(Math.PI / 4);
-  ctx.fillRect(-4.4, -4.4, 8.8, 8.8);
-  ctx.restore();
+  // Data readout: a fat diamond, a quiet label, a big number.
+  gaugeIcon(ctx, 'data', px + 22, py + 130, PALETTE.accent);
   ctx.fillStyle = PALETTE.muted;
-  ctx.font = '700 10.5px ' + FONT;
-  ctx.fillText('DATA BANKED', px + 32, py + 112);
+  ctx.font = '800 10px ' + FONT;
+  try { ctx.letterSpacing = '1.6px'; } catch { /* older engines: no tracking */ }
+  ctx.fillText('DATA BANKED', px + 36, py + 134);
+  try { ctx.letterSpacing = '0px'; } catch { /* older engines: no tracking */ }
   ctx.fillStyle = PALETTE.text;
-  ctx.font = '700 14px ' + FONT;
+  ctx.font = '800 19px ' + FONT;
   ctx.textAlign = 'right';
-  ctx.fillText(`${world.data}`, px + pw - 14, py + 113);
+  ctx.fillText(`${world.data}`, px + pw - 14, py + 136);
   ctx.textAlign = 'left';
-  // Chart progress as pips, one per body.
+  // Chart progress as pips, one per chartable body (the Exchange never charts).
   ctx.fillStyle = PALETTE.muted;
-  ctx.font = '700 10.5px ' + FONT;
-  ctx.fillText('CHARTED', px + 14, py + 138);
-  const n = world.bodies.length;
+  ctx.font = '800 10px ' + FONT;
+  try { ctx.letterSpacing = '1.6px'; } catch { /* older engines: no tracking */ }
+  ctx.fillText('CHARTED', px + 14, py + 164);
+  try { ctx.letterSpacing = '0px'; } catch { /* older engines: no tracking */ }
+  const chartable = world.bodies.filter((b) => b.kind !== 'exchange');
+  const n = chartable.length;
   const pipStep = (pw - 84 - 52) / (n - 1);
-  world.bodies.forEach((body, i) => {
+  chartable.forEach((body, i) => {
     const cx = px + 84 + i * pipStep;
-    const cy = py + 134;
+    const cy = py + 160;
     if (body.charted) {
       ctx.fillStyle = PALETTE.good;
       ctx.shadowColor = PALETTE.good;
@@ -1175,85 +1488,100 @@ function drawHud(ctx, world) {
     }
   });
   ctx.fillStyle = PALETTE.text;
-  ctx.font = '700 12.5px ' + FONT;
+  ctx.font = '800 14px ' + FONT;
   ctx.textAlign = 'right';
-  ctx.fillText(`${world.chartedCount}/${n}`, px + pw - 14, py + 139);
+  ctx.fillText(`${world.chartedCount}/${n}`, px + pw - 14, py + 165);
   ctx.textAlign = 'left';
   if (world.scooping) {
     ctx.fillStyle = PALETTE.good;
-    ctx.font = '700 12px ' + FONT;
+    ctx.font = '800 12.5px ' + FONT;
     const dots = '.'.repeat(1 + Math.floor(world.time * 2) % 3);
-    ctx.fillText(`SCOOPING HYDROGEN${dots}`, px + 14, py + 176);
+    ctx.fillText(`SCOOPING HYDROGEN${dots}`, px + 14, py + 196);
+  }
+  if (world.docked) {
+    const ready = world.data >= 25;
+    ctx.fillStyle = ready ? '#ffd98f' : PALETTE.muted;
+    ctx.font = '800 12.5px ' + FONT;
+    try { ctx.letterSpacing = '1.2px'; } catch { /* older engines: no tracking */ }
+    ctx.fillText(ready ? '⚓ DOCKED — KESTREL EXCHANGE · TRADING 25 ⬡' : '⚓ DOCKED — KESTREL EXCHANGE · NEEDS 25 ⬡ TO TRADE', px + 14, py + 218);
+    try { ctx.letterSpacing = '0px'; } catch { /* older engines: no tracking */ }
   }
 
   // Upgrades, bottom-left: what Data buys, and what is already fitted.
   const ux = 16;
-  const uh = 96;
+  const uh = 104;
   const uy = VIEW.height - uh - 16;
-  const uw = 302;
+  const uw = 318;
   panel(ctx, ux, uy, uw, uh);
-  ctx.fillStyle = PALETTE.accent;
-  ctx.font = '700 10.5px ' + FONT;
-  ctx.fillText('U P G R A D E S  —  S P E N D   D A T A', ux + 14, uy + 19);
+  sectionTitle(ctx, ux + 14, uy + 25, 'UPGRADES — SPEND DATA');
   UPGRADES.forEach((u, i) => {
-    const ry = uy + 42 + i * 19;
+    const ry = uy + 48 + i * 21;
     const owned = world.upgrades[u.id];
     const afford = world.data >= u.cost;
-    ctx.fillStyle = owned ? 'rgba(123, 227, 168, 0.16)' : afford ? 'rgba(255, 180, 84, 0.20)' : 'rgba(255, 255, 255, 0.07)';
+    // A filled state chip: green FITTED, amber price, grey when out of reach.
+    ctx.fillStyle = owned ? '#1d5c3a' : afford ? '#8a5a17' : 'rgba(255, 255, 255, 0.08)';
     ctx.beginPath();
-    ctx.roundRect(ux + 14, ry - 10, 17, 15, 4);
+    ctx.roundRect(ux + uw - 76, ry - 11, 62, 16, 8);
+    ctx.fill();
+    ctx.fillStyle = owned ? '#b9ffd2' : afford ? '#ffe1a8' : PALETTE.muted;
+    ctx.font = '800 10px ' + FONT;
+    ctx.textAlign = 'center';
+    ctx.fillText(owned ? '✓ FITTED' : `${u.cost} ⬡ DATA`, ux + uw - 45, ry + 1);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = owned ? 'rgba(123, 227, 168, 0.18)' : afford ? 'rgba(255, 180, 84, 0.22)' : 'rgba(255, 255, 255, 0.07)';
+    ctx.beginPath();
+    ctx.roundRect(ux + 14, ry - 11, 19, 16, 4);
     ctx.fill();
     ctx.fillStyle = owned ? PALETTE.good : PALETTE.text;
-    ctx.font = '700 10.5px ' + FONT;
+    ctx.font = '800 11.5px ' + FONT;
     ctx.textAlign = 'center';
-    ctx.fillText(u.key, ux + 22.5, ry + 1);
+    ctx.fillText(u.key, ux + 23.5, ry + 1);
     ctx.textAlign = 'left';
     ctx.fillStyle = owned ? PALETTE.good : afford ? PALETTE.text : PALETTE.muted;
-    ctx.font = '700 11px ' + FONT;
-    ctx.fillText(u.name, ux + 40, ry + 1);
+    ctx.font = '800 11.5px ' + FONT;
+    ctx.fillText(u.name, ux + 42, ry + 1);
     ctx.font = '10.5px ' + FONT;
     ctx.fillStyle = PALETTE.muted;
-    ctx.fillText(u.blurb, ux + 138, ry + 1);
-    ctx.font = '700 11px ' + FONT;
-    ctx.textAlign = 'right';
-    ctx.fillStyle = owned ? PALETTE.good : afford ? PALETTE.accent : PALETTE.muted;
-    ctx.fillText(owned ? 'FITTED' : `${u.cost} ⬡`, ux + uw - 14, ry + 1);
-    ctx.textAlign = 'left';
+    ctx.fillText(u.blurb, ux + 152, ry + 1);
   });
 
-  // Event banners, top centre.
+  // Event banners, top centre: thick-bordered, loud, impossible to miss.
   if (world.event && world.event.type === 'storm') {
     const flash = 0.6 + 0.4 * Math.sin(world.time * 7);
-    const label = '⚠  S O L A R   S T O R M  —  H U L L   A T   R I S K  ⚠';
-    ctx.font = '700 13px ' + FONT;
-    const bw = ctx.measureText(label).width + 44;
+    const label = '⚠  SOLAR STORM — HULL AT RISK  ⚠';
+    ctx.font = '800 15px ' + FONT;
+    try { ctx.letterSpacing = '2px'; } catch { /* older engines: no tracking */ }
+    const bw = ctx.measureText(label).width + 56;
     const bx = (VIEW.width - bw) / 2;
-    ctx.fillStyle = `rgba(80, 16, 8, ${0.55 + 0.25 * flash})`;
-    ctx.strokeStyle = `rgba(255, 122, 90, ${0.5 + 0.5 * flash})`;
-    ctx.lineWidth = 1.4;
+    ctx.fillStyle = `rgba(80, 16, 8, ${0.62 + 0.25 * flash})`;
+    ctx.strokeStyle = `rgba(255, 122, 90, ${0.55 + 0.45 * flash})`;
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.roundRect(bx, 16, bw, 34, 17);
+    ctx.roundRect(bx, 16, bw, 44, 12);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#ffd9c9';
     ctx.textAlign = 'center';
-    ctx.fillText(label, VIEW.width / 2, 38);
+    ctx.fillText(label, VIEW.width / 2, 44);
+    try { ctx.letterSpacing = '0px'; } catch { /* older engines: no tracking */ }
     ctx.textAlign = 'left';
   } else if (world.beacon) {
-    const label = '✦  D I S T R E S S   B E A C O N  —  A N S W E R   I T   F O R   S A L V A G E  ✦';
-    ctx.font = '700 12.5px ' + FONT;
-    const bw = ctx.measureText(label).width + 44;
+    const label = '✦  DISTRESS BEACON — ANSWER IT FOR SALVAGE  ✦';
+    ctx.font = '800 14px ' + FONT;
+    try { ctx.letterSpacing = '1.6px'; } catch { /* older engines: no tracking */ }
+    const bw = ctx.measureText(label).width + 56;
     const bx = (VIEW.width - bw) / 2;
-    ctx.fillStyle = 'rgba(6, 50, 44, 0.72)';
-    ctx.strokeStyle = 'rgba(46, 230, 200, 0.65)';
-    ctx.lineWidth = 1.3;
+    ctx.fillStyle = 'rgba(6, 50, 44, 0.78)';
+    ctx.strokeStyle = 'rgba(46, 230, 200, 0.8)';
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.roundRect(bx, 16, bw, 34, 17);
+    ctx.roundRect(bx, 16, bw, 44, 12);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#c9fff2';
     ctx.textAlign = 'center';
-    ctx.fillText(label, VIEW.width / 2, 38);
+    ctx.fillText(label, VIEW.width / 2, 44);
+    try { ctx.letterSpacing = '0px'; } catch { /* older engines: no tracking */ }
     ctx.textAlign = 'left';
   }
 
@@ -1262,9 +1590,7 @@ function drawHud(ctx, world) {
   const panelW = 356;
   const panelX = VIEW.width - panelW - 16;
   panel(ctx, panelX, 16, panelW, 36 + entries.length * 34);
-  ctx.fillStyle = PALETTE.accent;
-  ctx.font = '700 11px ' + FONT;
-  ctx.fillText('D I S C O V E R Y   L O G', panelX + 14, 37);
+  sectionTitle(ctx, panelX + 14, 38, 'DISCOVERY LOG');
   ctx.strokeStyle = 'rgba(255, 180, 84, 0.25)';
   ctx.beginPath();
   ctx.moveTo(panelX + 14, 46);
@@ -1287,9 +1613,7 @@ function drawHud(ctx, world) {
   const mapX = VIEW.width - mapW - 16;
   const mapY = VIEW.height - mapH - 16;
   panel(ctx, mapX, mapY, mapW, mapH);
-  ctx.fillStyle = PALETTE.muted;
-  ctx.font = '700 10px ' + FONT;
-  ctx.fillText('S E C T O R   M A P', mapX + 12, mapY + 17);
+  sectionTitle(ctx, mapX + 12, mapY + 19, 'SECTOR MAP');
   const ix = mapX + 12;
   const iy = mapY + 26;
   const iw = mapW - 24;
@@ -1319,6 +1643,16 @@ function drawHud(ctx, world) {
   for (const body of world.bodies) {
     const bx = ix + (body.x / SECTOR.width) * iw;
     const by = iy + (body.y / SECTOR.height) * ih;
+    if (body.kind === 'exchange') {
+      // The Exchange is infrastructure, not a target: an amber diamond.
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = '#ffd98f';
+      ctx.fillRect(-3.2, -3.2, 6.4, 6.4);
+      ctx.restore();
+      continue;
+    }
     ctx.fillStyle = body.charted ? PALETTE.good : body.kind === 'monolith' ? '#3ef2c8' : PALETTE.accent;
     ctx.beginPath();
     ctx.arc(bx, by, 3.4, 0, TAU);
@@ -1457,7 +1791,7 @@ export function draw(ctx, world, screen) {
     veil(ctx, world, 'VELA DEEP', [
       'A survey of the Vela Deep sector, one tank of fuel at a time.',
       'Chart all ten bodies: ember world, ocean world, a derelict, a comet — and the Monolith.',
-      'PIP rides your wing. Thrust drifts — brake before the ring, hold E to scan, skim Ostro to refuel.'
+      'PIP rides your wing. Thrust drifts — brake before the ring, hold E to scan, skim Ostro to refuel, dock at the Kestrel Exchange to trade.'
     ], '#ffb454', 'PRESS ENTER TO LAUNCH');
   } else if (screen === SCREEN_OVER) {
     if (world.status === 'won') {
@@ -1468,7 +1802,7 @@ export function draw(ctx, world, screen) {
     } else {
       veil(ctx, world, 'MISSION LOST', [
         world.lostReason,
-        `Bodies charted: ${world.chartedCount} of ${world.bodies.length} · Data banked: ${world.data}.`
+        `Bodies charted: ${world.chartedCount} of ${world.bodies.length - 1} · Data banked: ${world.data}.`
       ], PALETTE.bad, 'PRESS R TO FLY THE SECTOR AGAIN');
     }
   }
