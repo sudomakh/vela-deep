@@ -34,6 +34,15 @@ export const SCAN = {
   seconds: 2.6, // of held scan to finish
 };
 
+/** The trade dock: what docking at the Kestrel Exchange costs and pays. */
+export const EXCHANGE = {
+  range: 130,      // dock inside this ring of the station
+  dataCost: 25,    // Data per trade
+  fuelGain: 34,    // fuel per trade
+  hullGain: 18,    // hull repaired per trade
+  cooldown: 6      // seconds between trades
+};
+
 export const PODS = 6;
 export const ASTEROIDS = 26;
 export const STARS = 420;
@@ -53,6 +62,10 @@ export const UPGRADES = [
  * chart reads the same at any sector size. `data` is what a finished scan pays.
  */
 export const BODIES = [
+  {
+    name: 'Kestrel Exchange', kind: 'exchange', fx: 0.62, fy: 0.3, radius: 52, data: 0,
+    log: 'Kestrel Exchange: the sector\'s only fuel dock still answering hails. Dock alongside to trade Data for fuel and hull plate.'
+  },
   {
     name: 'Cindral', kind: 'ember', fx: 0.16, fy: 0.22, radius: 64, data: 40,
     log: 'Cindral charted: a slow ember world, its night side stitched with lava seams. The crew votes to never land.'

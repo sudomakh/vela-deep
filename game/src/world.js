@@ -3,7 +3,7 @@
 // adds velocity, nothing takes it away but the brake, a planet's rim scoop or a
 // collision. Chart every body before the tank runs dry.
 
-import { ASTEROIDS, BODIES, FUEL, PODS, SCAN, SECTOR, SHIP, STARS, UPGRADES } from './config.js';
+import { ASTEROIDS, BODIES, EXCHANGE, FUEL, PODS, SCAN, SECTOR, SHIP, STARS, UPGRADES } from './config.js';
 import { between, makeRandom, whole } from './random.js';
 
 export const EVENT_NONE = 0;
@@ -15,6 +15,7 @@ export const EVENT_OVER = 16;
 export const EVENT_WON = 32;
 export const EVENT_BEACON = 64;
 export const EVENT_STORM = 128;
+export const EVENT_DOCKED = 256;
 
 const TAU = Math.PI * 2;
 
@@ -45,6 +46,8 @@ export class World {
     this.invulnerable = 0;
     this.scooping = false;
     this.scanTarget = -1;
+    this.dockCooldown = 0;
+    this.docked = false;
     this.nav = null; // {x, y} the player marked with the mouse
 
     // Upgrades bought with banked Data, and the sector's weather: a light
@@ -155,7 +158,7 @@ export class World {
     let best = null;
     let bestDist = Infinity;
     for (const body of this.bodies) {
-      if (body.charted) continue;
+      if (body.charted || body.kind === 'exchange') continue;
       const d = Math.hypot(body.x - x, body.y - y);
       if (d < bestDist) {
         bestDist = d;
@@ -329,12 +332,33 @@ export class World {
       }
     }
 
+    // Docking at the Kestrel Exchange: hold station alongside the ring and
+    // the dock trades banked Data for fuel and hull plate, on a cooldown.
+    this.docked = false;
+    if (this.dockCooldown > 0) this.dockCooldown -= dt;
+    const exchange = this.bodies.find((b) => b.kind === 'exchange');
+    if (exchange) {
+      const d = Math.hypot(exchange.x - ship.x, exchange.y - ship.y);
+      if (d < exchange.radius + EXCHANGE.range) {
+        this.docked = true;
+        if (this.dockCooldown <= 0 && this.data >= EXCHANGE.dataCost
+          && (this.fuel < FUEL.max - 2 || this.hull < this.hullMax - 2)) {
+          this.data -= EXCHANGE.dataCost;
+          this.fuel = Math.min(FUEL.max, this.fuel + EXCHANGE.fuelGain);
+          this.hull = Math.min(this.hullMax, this.hull + EXCHANGE.hullGain);
+          this.dockCooldown = EXCHANGE.cooldown;
+          events |= EVENT_DOCKED;
+          this.addLog(`Kestrel Exchange: ${EXCHANGE.dataCost} Data traded for fuel and plate. The dockmaster waves the Vela through like family.`);
+        }
+      }
+    }
+
     // Scanning: hold inside one body's ring until the chart entry is written.
     this.scanTarget = -1;
     if (input.scan) {
       for (let i = 0; i < this.bodies.length; i += 1) {
         const body = this.bodies[i];
-        if (body.charted) continue;
+        if (body.charted || body.kind === 'exchange') continue;
         const d = Math.hypot(body.x - ship.x, body.y - ship.y);
         if (d < body.radius + this.scanRange) {
           this.scanTarget = i;
@@ -347,7 +371,7 @@ export class World {
             this.lastCharted = body;
             events |= EVENT_CHARTED;
             this.addLog(body.log);
-            if (this.chartedCount === this.bodies.length) {
+            if (this.chartedCount === this.bodies.length - 1) {
               this.status = 'won';
               events |= EVENT_WON;
             }
